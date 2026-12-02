@@ -38,6 +38,14 @@ def main() -> None:
         return
 
     from .app import ChatcapApp
+    if len(sys.argv) == 1:
+        from .launcher import run_launcher
+        config = run_launcher()
+        if config is None:
+            return
+        ChatcapApp(**config).run()
+        return
+
     parser = argparse.ArgumentParser(
         description="Chatcap — capture YouTube live chat and comments."
     )
