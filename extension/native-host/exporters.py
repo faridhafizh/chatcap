@@ -1,9 +1,11 @@
-"""Export helpers used by the browser extension's native host.
+"""Compatibility shim for legacy native-host installations.
 
 Complements ``chatcap.analytics`` (which already covers JSON/Markdown) with
 CSV (Excel-friendly) and a self-contained HTML report. No new dependency.
 """
 from __future__ import annotations
+
+from chatcap.exporters import anonymize_messages
 
 import csv
 import html

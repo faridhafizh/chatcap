@@ -2,7 +2,7 @@
 // IndexedDB directly; there is no native host and no Python involved.
 
 import { analyzeMessages } from "../src/core/analytics.js";
-import { toCsv, toJson, toMarkdown, toHtml } from "../src/core/exporters.js";
+import { toCsv, toJson, toMarkdown, toHtml, toNdjson, anonymizeMessages } from "../src/core/exporters.js";
 import { getMessages, listSessions } from "../src/storage/db.js";
 import { CaptureEngine } from "../src/background/capture.js";
 
@@ -279,25 +279,30 @@ function clearView() {
 async function exportFile(format) {
   const sessionId = el("session").value || currentSessionId;
   if (!sessionId) { toast("Start a capture first, or pick a saved session."); return; }
-  const messages = await getMessages(sessionId);
+  let messages = await getMessages(sessionId);
   if (!messages.length) { toast("This session has no messages."); return; }
   const sessions = await listSessions();
   const session = sessions.find((s) => s.id === sessionId);
   const base = String(session?.output || "chatcap").replace(/\.json$/i, "");
   const hasLikes = session?.mode === "comment" || messages.some((m) => "like_count" in m);
+  const anonymized = el("anonymize").checked;
+  if (anonymized) messages = await anonymizeMessages(messages);
   const analysis = analyzeMessages(messages, { hasLikes });
   analysis.file = session?.url || base;
 
   let content;
-  let extension = format;
+  let extension = format === "analysis" ? "json" : format;
   if (format === "csv") content = toCsv(messages);
   else if (format === "md") content = toMarkdown(analysis);
   else if (format === "html") content = toHtml(messages, analysis);
-  else { content = JSON.stringify(toJson(analysis), null, 2); extension = "json"; }
+  else if (format === "ndjson") content = toNdjson(messages);
+  else if (format === "analysis") content = JSON.stringify(toJson(analysis), null, 2);
+  else content = JSON.stringify(messages, null, 2);
 
   const mime = { json: "application/json", csv: "text/csv", md: "text/markdown", html: "text/html" }[extension];
   const url = URL.createObjectURL(new Blob([content], { type: `${mime};charset=utf-8` }));
-  const filename = `chatcap/${base}.${extension}`;
+  const suffix = format === "analysis" ? ".analysis" : format === "json" ? ".messages" : "";
+  const filename = `chatcap/${base}${suffix}.${extension}`;
   await chrome.downloads.download({ url, filename, saveAs: false });
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   toast(`Downloaded ${base}.${extension}`);

@@ -6,7 +6,6 @@ import {
   parseLiveChatResponse, parseCommentsResponse, findChatContinuation,
   findCommentContinuation,
 } from "../core/innertube.js";
-import { makeFilter } from "../core/filter.js";
 import * as defaultStorage from "../storage/db.js";
 
 export class CaptureEngine {
@@ -25,7 +24,6 @@ export class CaptureEngine {
     this.waiters = new Set();
     this.session = null;
     this.videoId = "";
-    this.filter = makeFilter(config.keywords || [], config.users || []);
   }
 
   emit(message) {
@@ -67,7 +65,9 @@ export class CaptureEngine {
   }
 
   accept(msg) {
-    if (this.stopped || !this.filter(msg)) return false;
+    // View filters are deliberately not capture filters: a session is an
+    // evidence record and must retain messages that are currently dimmed.
+    if (this.stopped) return false;
     const mid = msg.message_id;
     if (mid && this.seen.has(mid)) return false;
     if (mid) this.seen.add(mid);
@@ -87,6 +87,11 @@ export class CaptureEngine {
         url: this.config.url,
         mode: this.config.mode,
         output: this.config.output || `chatcap-${this.videoId}`,
+        videoId: this.videoId,
+        keywords: this.config.keywords || [],
+        users: this.config.users || [],
+        filterMode: "highlight",
+        backupPending: Boolean(this.config.autoBackup),
       });
       this.emit({
         type: "status",
@@ -106,10 +111,16 @@ export class CaptureEngine {
       try { await this.flush(true); }
       catch (error) { this.emit({ type: "error", message: `Save failed: ${error.message}` }); }
       if (this.session) {
+        let backupPending = false;
+        if (this.config.autoBackup && this.storage.getMessages && this.config.backup) {
+          try { await this.config.backup(await this.storage.getMessages(this.session.id), this.session); }
+          catch { backupPending = true; }
+        }
         await this.storage.updateSession(this.session.id, {
           count: this.count,
           status: this.reason.startsWith("Error") ? "error" : "done",
           finishedAt: new Date().toISOString(),
+          backupPending,
         }).catch(() => {});
       }
       this.emit({ type: "ended", reason: this.reason || (this.stopped ? "Stopped by user." : "Done."), count: this.count });

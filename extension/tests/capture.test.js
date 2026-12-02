@@ -46,7 +46,7 @@ function memoryStorage() {
   };
 }
 
-test("live capture polls, filters, dedupes, stops and flushes", async () => {
+test("live capture retains filtered-view messages, dedupes, stops and flushes", async () => {
   let poll = 0;
   const fetchFn = async (url, options) => {
     if (url.includes("/watch?")) return htmlResponse(watchHtml());
@@ -86,7 +86,7 @@ test("live capture polls, filters, dedupes, stops and flushes", async () => {
   await engine.start();
 
   const delivered = events.filter((e) => e.type === "message").map((e) => e.msg.message_id);
-  assert.deepEqual(delivered, ["m2", "m3"]); // poll 1 ("spam") filtered out
+  assert.deepEqual(delivered, ["m1", "m2"]); // keyword rules affect the view, never capture
   assert.equal(events.at(-2).type, "ended");
   assert.equal(events.at(-2).count, 2);
   assert.equal(events.at(-1).type, "saved");

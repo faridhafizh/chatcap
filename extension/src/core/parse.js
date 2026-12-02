@@ -58,7 +58,7 @@ export function parseChatRenderer(renderer) {
   return {
     user_id: renderer.authorExternalChannelId || "",
     user_display_name: renderer.authorName?.simpleText || textFromRuns(renderer.authorName?.runs) || "Unknown",
-    user_handle: "",
+    user_handle: findHandle(renderer),
     datetime,
     timestamp: ms ? localClock(ms) : "",
     comment: textFromRuns(renderer.message?.runs) || renderer.message?.simpleText || "",
@@ -68,6 +68,30 @@ export function parseChatRenderer(renderer) {
     purchase_amount: amount,
     video_offset_ms: "0",
   };
+}
+
+function findHandle(renderer) {
+  const candidates = [renderer.authorName, renderer.authorName?.accessibility,
+    renderer.authorName?.accessibilityData?.label, renderer.authorName?.simpleText];
+  for (const candidate of candidates) {
+    const value = textFromRuns(candidate).trim();
+    const match = /(^|\s)(@[\p{L}\p{N}_.-]+)/u.exec(value);
+    if (match) return match[2];
+  }
+  return "";
+}
+
+export function estimateCommentDatetime(relativeTime, responseTime = Date.now()) {
+  const raw = String(relativeTime || "").trim().toLowerCase();
+  if (!raw) return "";
+  if (/^(just now|baru saja|sekarang)$/i.test(raw)) return new Date(responseTime).toISOString();
+  const match = /([\d.,]+)\s*(seconds?|secs?|minutes?|mins?|hours?|days?|minggu|jam|menit|detik|hari)\b/i.exec(raw);
+  if (!match) return "";
+  const amount = Number.parseFloat(match[1].replace(",", "."));
+  const unit = match[2].toLowerCase();
+  if (!Number.isFinite(amount)) return "";
+  const multiplier = /second|secs?|detik/.test(unit) ? 1000 : /minute|mins?|menit/.test(unit) ? 60000 : /hour|jam/.test(unit) ? 3600000 : /minggu/.test(unit) ? 604800000 : 86400000;
+  return new Date(responseTime - amount * multiplier).toISOString();
 }
 
 function flattenActions(actions) {
@@ -109,7 +133,7 @@ export function parseCommentRenderer(renderer, { isReply = false, parentId = "" 
   if (!renderer) return null;
   const author = textFromRuns(renderer.authorText) || "";
   const name = author.replace(/^@/, "") || "Unknown User";
-  const handle = author.startsWith("@") ? author : `@${name.replace(/\s/g, "")}`;
+  const handle = author.startsWith("@") ? author : "";
   const usec = Number(renderer.publishedTimeUsec || 0);
   const ms = usec > 0 ? usec / 1000 : 0;
   const iso = ms ? new Date(ms).toISOString() : "";
@@ -121,6 +145,8 @@ export function parseCommentRenderer(renderer, { isReply = false, parentId = "" 
     user_display_name: name,
     user_handle: handle,
     datetime: iso,
+    datetime_estimated: false,
+    relative_time: "",
     timestamp: date,
     comment: textFromRuns(renderer.contentText),
     message_type: "comment",
@@ -187,9 +213,9 @@ export function parseCommentEntity(payload, { isReply = false, parentId = "" } =
   const toolbar = payload.toolbar || {};
   const rawName = author.displayName || props.authorButtonA11y || "";
   const name = rawName.replace(/^@/, "").trim() || "Unknown User";
-  const handle = rawName
-    ? (rawName.startsWith("@") ? rawName : `@${name.replace(/\s/g, "")}`)
-    : `@${name.replace(/\s/g, "")}`;
+  const handle = rawName.startsWith("@") ? rawName : "";
+  const relativeTime = props.publishedTime || "";
+  const estimated = estimateCommentDatetime(relativeTime);
   const replyLevel = Number(props.replyLevel || 0);
   const reply = isReply || replyLevel > 0;
 
@@ -197,10 +223,10 @@ export function parseCommentEntity(payload, { isReply = false, parentId = "" } =
     user_id: author.channelId || "",
     user_display_name: name,
     user_handle: handle,
-    // The modern payload only exposes a relative label ("4 minutes ago"),
-    // not an absolute timestamp, so datetime stays empty.
-    datetime: "",
-    timestamp: props.publishedTime || "",
+    datetime: estimated,
+    datetime_estimated: Boolean(estimated),
+    relative_time: relativeTime,
+    timestamp: estimated ? estimated.slice(0, 10) : "",
     comment: props.content?.content || "",
     message_type: "comment",
     like_count: parseLikeText(toolbar.likeCountNotliked)

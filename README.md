@@ -7,7 +7,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![TUI](https://img.shields.io/badge/UI-Textual-8A2BE2)](https://github.com/Textualize/textual)
-[![Version](https://img.shields.io/badge/version-0.1.0-blue)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-0.3.0-blue)](pyproject.toml)
 
 </div>
 

@@ -7,8 +7,35 @@ export const CSV_COLUMNS = [
   "datetime", "timestamp", "user_display_name", "user_handle", "user_id",
   "message_type", "comment", "like_count", "is_reply", "parent_id",
   "is_pinned", "author_is_uploader", "purchase_amount", "badges",
-  "message_id", "video_offset_ms",
+  "message_id", "video_offset_ms", "datetime_estimated", "relative_time",
 ];
+
+async function hash(value, salt) {
+  const bytes = new TextEncoder().encode(`${salt}:${value}`);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function anonymizeMessages(messages, { salt = crypto.randomUUID(), scrubText = true } = {}) {
+  const users = new Map();
+  const identity = (m) => String(m.user_id || m.user_handle || m.user_display_name || "unknown");
+  const out = [];
+  for (const message of messages) {
+    const key = identity(message);
+    if (!users.has(key)) users.set(key, users.size + 1);
+    const copy = { ...message, user_display_name: `User ${users.get(key)}`, user_handle: "", author_thumbnail: "" };
+    copy.user_id = key === "unknown" ? "" : await hash(key, salt);
+    if (scrubText) copy.comment = String(copy.comment || copy.message || "")
+      .replace(/https?:\/\/\S+|www\.\S+/gi, "[url]").replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[email]")
+      .replace(/@[\p{L}\p{N}_]+/gu, "[mention]");
+    out.push(copy);
+  }
+  return out;
+}
+
+export function toNdjson(messages) {
+  return `${messages.map((message) => JSON.stringify(message)).join("\n")}\n`;
+}
 
 const escHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",

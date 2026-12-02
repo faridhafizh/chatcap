@@ -376,7 +376,8 @@ test("parseCommentsResponse supports commentViewModel entity payloads", () => {
   assert.equal(comment.like_count, 42);
   assert.equal(comment.author_is_uploader, true);
   assert.deepEqual(comment.badges, ["Verified"]);
-  assert.equal(comment.timestamp, "2 hours ago");
+  assert.equal(comment.relative_time, "2 hours ago");
+  assert.equal(comment.datetime_estimated, true);
   assert.equal(result.nextToken, "next-page");
   assert.equal(result.sortToken, "newest-token");
   assert.deepEqual(result.replies, [{ parentId: "c1", token: "reply-token" }]);

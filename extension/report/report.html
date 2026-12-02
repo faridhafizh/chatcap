@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chatcap report</title>
+<style>
+:root{color-scheme:dark}body{margin:0;background:#0d1117;color:#e6edf3;font:15px/1.45 system-ui,sans-serif}header,main{max-width:1100px;margin:auto;padding:22px}header{display:flex;gap:16px;align-items:center;justify-content:space-between}h1{margin:0}button,input{font:inherit}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.card,section{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px}.card b{display:block;font-size:26px;color:#7dd3fc}.muted{color:#8b949e}table{width:100%;border-collapse:collapse}td,th{padding:8px;text-align:left;border-bottom:1px solid #30363d}#drop{border:1px dashed #58a6ff;padding:16px;border-radius:8px;text-align:center;color:#8b949e;margin:12px 0}.bar{height:8px;background:#58a6ff;border-radius:4px}</style>
+<header><h1>Chatcap report</h1><label>Open JSON <input id="file" type="file" accept="application/json"></label></header>
+<main><div id="drop">Drop a raw Chatcap JSON array here, or choose a file.</div><p id="quality" class="muted"></p><div id="report"></div></main><script type="module" src="report.js"></script>

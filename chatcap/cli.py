@@ -12,7 +12,6 @@ Subcommand:
 import argparse
 import sys
 
-from .app import ChatcapApp
 
 
 def main() -> None:
@@ -20,7 +19,25 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "analyze":
         from .analytics import analyze_main
         raise SystemExit(analyze_main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "export":
+        export_parser = argparse.ArgumentParser(description="Export a saved Chatcap JSON array.")
+        export_parser.add_argument("file")
+        export_parser.add_argument("--format", choices=("json", "csv", "md", "html"), required=True)
+        export_parser.add_argument("-o", "--output")
+        export_parser.add_argument("--anonymize", action="store_true")
+        export_args = export_parser.parse_args(sys.argv[2:])
+        import json
+        from pathlib import Path
+        from .exporters import anonymize_messages, export_messages
+        messages = json.loads(Path(export_args.file).read_text(encoding="utf-8"))
+        if not isinstance(messages, list): export_parser.error("input must be a JSON array")
+        if export_args.anonymize: messages = anonymize_messages(messages)
+        output = export_args.output or str(Path(export_args.file).with_suffix(f".{export_args.format}"))
+        export_messages(messages, output, export_args.format)
+        print(output)
+        return
 
+    from .app import ChatcapApp
     parser = argparse.ArgumentParser(
         description="Chatcap — capture YouTube live chat and comments."
     )

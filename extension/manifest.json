@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Chatcap — YouTube Chat Capture",
   "short_name": "Chatcap",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "Capture YouTube live chat and comments in real time, save them as JSON, and analyze/export them — right from your browser.",
   "permissions": [
     "sidePanel",
