@@ -1,0 +1,3 @@
+rich
+textual
+yt_chat_downloader
