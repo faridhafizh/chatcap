@@ -5,13 +5,37 @@ Install dependencies with ``pip install -e .``.
 
 Subcommand:
     chatcap analyze <saved.json> [--top N] [--bucket 5m]
-                                     [--json out.json] [--markdown report.md]
-        Offline analytics over a saved chat JSON file (no capture).
+                                      [--json out.json] [--markdown report.md]
+         Offline analytics over a saved chat JSON file (no capture).
 """
 
 import argparse
 import sys
+from pathlib import Path
 
+
+def _read_batch_file(path: str) -> list[str]:
+    """Read URLs from a batch file (one per line, # comments ignored)."""
+    urls = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            urls.append(line)
+    return urls
+
+
+def _deduplicate_urls(urls: list[str]) -> list[str]:
+    """Remove duplicate video IDs while preserving order."""
+    from .downloader import _Downloader
+    dl = _Downloader()
+    seen: set[str] = set()
+    result = []
+    for url in urls:
+        vid = dl.extract_video_id(url)
+        if vid and vid not in seen:
+            seen.add(vid)
+            result.append(url)
+    return result
 
 
 def main() -> None:
@@ -30,8 +54,10 @@ def main() -> None:
         from pathlib import Path
         from .exporters import anonymize_messages, export_messages
         messages = json.loads(Path(export_args.file).read_text(encoding="utf-8"))
-        if not isinstance(messages, list): export_parser.error("input must be a JSON array")
-        if export_args.anonymize: messages = anonymize_messages(messages)
+        if not isinstance(messages, list):
+            export_parser.error("input must be a JSON array")
+        if export_args.anonymize:
+            messages = anonymize_messages(messages)
         output = export_args.output or str(Path(export_args.file).with_suffix(f".{export_args.format}"))
         export_messages(messages, output, export_args.format)
         print(output)
@@ -50,8 +76,15 @@ def main() -> None:
         description="Chatcap — capture YouTube live chat and comments."
     )
     parser.add_argument(
-        "video_url",
-        help="YouTube video URL (e.g. https://www.youtube.com/watch?v=VIDEO_ID)",
+        "video_urls",
+        nargs="*",
+        help="YouTube video URL(s) (e.g. https://www.youtube.com/watch?v=VIDEO_ID)",
+    )
+    parser.add_argument(
+        "--batch", "-b",
+        dest="batch_file",
+        default=None,
+        help="File containing URLs (one per line). Lines starting with # are ignored.",
     )
     parser.add_argument(
         "--comment", "--comments",
@@ -86,13 +119,46 @@ def main() -> None:
         default=None,
         help="User filter (repeatable). Case-insensitive substring match on user name or id.",
     )
+    parser.add_argument(
+        "--workers", "-w",
+        dest="workers",
+        type=int,
+        default=0,
+        help="Max parallel workers (default: auto based on CPU count).",
+    )
     args = parser.parse_args()
 
-    ChatcapApp(
-        video_url=args.video_url,
-        output_file=args.output,
-        comment_mode=args.comment,
-        keywords=args.keywords,
-        users=args.users,
-        append=args.append,
-    ).run()
+    # Collect URLs from both positional args and batch file
+    urls = list(args.video_urls)
+    if args.batch_file:
+        urls.extend(_read_batch_file(args.batch_file))
+
+    if not urls:
+        parser.error("No URLs provided. Provide URL(s) as arguments or use --batch FILE.")
+
+    # Deduplicate by video ID
+    urls = _deduplicate_urls(urls)
+
+    if len(urls) == 1:
+        # Single URL: use existing ChatcapApp
+        ChatcapApp(
+            video_url=urls[0],
+            output_file=args.output,
+            comment_mode=args.comment,
+            keywords=args.keywords,
+            users=args.users,
+            append=args.append,
+        ).run()
+    else:
+        # Multiple URLs: use batch processor
+        from .batch import BatchProcessor
+        processor = BatchProcessor(
+            urls=urls,
+            output_file=args.output,
+            comment_mode=args.comment,
+            keywords=args.keywords,
+            users=args.users,
+            append=args.append,
+            max_workers=args.workers,
+        )
+        processor.run()
