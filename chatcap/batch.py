@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import sqlite3
 import threading
 import time
 
 from .batch_messages import BatchError, BatchMessage, BatchURLStatus
 from .comments import CommentScraper
-from .storage import save_json_atomic
+from .db import ChatDatabase
+from .storage import load_resume_state, save_json_atomic, save_resume_state
 from .streaming import ChatStreamer
 from .utils import make_filter
 from .worker_control import _Stop
@@ -27,6 +30,7 @@ class BatchProcessor:
         users: list[str] | None = None,
         append: bool = False,
         max_workers: int = 0,
+        db_path: str | None = None,
     ):
         self.urls = urls
         self.comment_mode = comment_mode
@@ -35,9 +39,15 @@ class BatchProcessor:
         self.append = append
         self.max_workers = max_workers or (os.cpu_count() or 4)
 
-        # Output file setup
-        default_name = "my_comments.json" if comment_mode else "my_live_chat.json"
-        self.output_file = output_file or default_name
+        # Output setup: SQLite replaces JSON when --db is given.
+        self.db_path = db_path
+        self.db: ChatDatabase | None = None
+        if db_path:
+            self.output_file = db_path
+            self.db = ChatDatabase(db_path)
+        else:
+            default_name = "my_comments.json" if comment_mode else "my_live_chat.json"
+            self.output_file = output_file or default_name
 
         # Shared state
         self._stop = threading.Event()
@@ -50,6 +60,8 @@ class BatchProcessor:
         self._url_status: dict[str, dict] = {}
         self._completed = 0
         self._errors: list[tuple[str, str]] = []
+        self._resume_states: dict[str, dict] = {}
+        self._streamers: dict[str, ChatStreamer] = {}
 
         # Initialize URL status
         for url in urls:
@@ -64,8 +76,8 @@ class BatchProcessor:
                 "error": None,
             }
 
-        # Load existing data if append mode
-        if append:
+        # Load existing data if append mode (JSON only; SQLite dedupes itself)
+        if append and not db_path:
             try:
                 with open(self.output_file, encoding="utf-8") as f:
                     data = json.load(f)
@@ -81,14 +93,59 @@ class BatchProcessor:
                 self._seen_ids = set()
                 self._count = 0
 
+        # Resume state per video.
+        if self.db is not None:
+            for url, st in self._url_status.items():
+                vid = st.get("video_id")
+                if vid:
+                    rs = self.db.get_resume_state(str(vid))
+                    if rs:
+                        self._resume_states[url] = rs
+        elif append:
+            sidecar = load_resume_state(self.output_file)
+            if sidecar:
+                # New format: {"videos": {"vid": {...}}}; legacy: single state dict.
+                videos = sidecar.get("videos")
+                if isinstance(videos, dict):
+                    by_vid = {k: v for k, v in videos.items() if isinstance(v, dict)}
+                elif isinstance(sidecar.get("video_id"), str):
+                    by_vid = {sidecar["video_id"]: sidecar}
+                else:
+                    by_vid = {}
+                for url, st in self._url_status.items():
+                    vid = st.get("video_id")
+                    if vid and isinstance(by_vid.get(str(vid)), dict):
+                        self._resume_states[url] = by_vid[str(vid)]
+
+    def _save_resume_states(self) -> None:
+        if self.db is not None:
+            for url, streamer in list(self._streamers.items()):
+                vid = self._url_status.get(url, {}).get("video_id")
+                if vid and streamer.state:
+                    self.db.set_resume_state(str(vid), streamer.state)
+            return
+
+        videos: dict[str, dict] = {}
+        for url, streamer in list(self._streamers.items()):
+            vid = self._url_status.get(url, {}).get("video_id")
+            if vid and streamer.state:
+                videos[str(vid)] = streamer.state
+        if videos:
+            save_resume_state(self.output_file, {"videos": videos})
+
     def _save(self, force: bool = False) -> None:
-        """Write the JSON file (throttled to once a second unless forced)."""
+        """Persist pending data (throttled to once a second unless forced)."""
         now = time.monotonic()
         if not force and now - self._last_save < 1.0:
             return
         with self._save_lock:
             self._last_save = now
-            save_json_atomic(list(self._saved), self.output_file)
+            if self.db is not None:
+                self.db.flush()
+            else:
+                save_json_atomic(list(self._saved), self.output_file)
+            with contextlib.suppress(Exception):
+                self._save_resume_states()
 
     def _handle_message(self, url: str, msg: dict) -> None:
         """Store, persist and display one message from a worker."""
@@ -102,9 +159,17 @@ class BatchProcessor:
                 return
             if mid:
                 self._seen_ids.add(mid)
-            self._saved.append(msg)
+            if self.db is None:
+                self._saved.append(msg)
             self._count += 1
             self._url_status[url]["count"] = self._url_status[url].get("count", 0) + 1
+        if self.db is not None:
+            try:
+                self.db.insert(msg, video_id=self._url_status[url].get("video_id"))
+            except sqlite3.Error as e:
+                self._post_tui(("error", f"Could not write database: {e}"))
+                self._stop.set()
+                raise _Stop from e
         try:
             self._save()
         except OSError as e:
@@ -135,7 +200,13 @@ class BatchProcessor:
                 scraper.run(lambda m: self._handle_message(url, m))
                 reason = scraper.finished_reason
             else:
-                streamer = ChatStreamer(url, self._stop)
+                streamer = ChatStreamer(
+                    url,
+                    self._stop,
+                    resume_state=self._resume_states.get(url),
+                )
+                with self._save_lock:
+                    self._streamers[url] = streamer
                 for msg in streamer.messages():
                     self._handle_message(url, msg)
                 reason = streamer.finished_reason
@@ -162,6 +233,20 @@ class BatchProcessor:
         )
         self._app.run()
 
+        # Let any worker still finishing its current message exit before the
+        # database is closed.
+        executor = getattr(self._app, "_executor", None)
+        if executor is not None:
+            with contextlib.suppress(Exception):
+                executor.shutdown(wait=True)
+
         # Final save
-        with self._save_lock:
-            save_json_atomic(list(self._saved), self.output_file)
+        if self.db is not None:
+            with contextlib.suppress(Exception):
+                self._save_resume_states()
+            self.db.close()
+        else:
+            with self._save_lock:
+                save_json_atomic(list(self._saved), self.output_file)
+                with contextlib.suppress(Exception):
+                    self._save_resume_states()

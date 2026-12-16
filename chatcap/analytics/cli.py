@@ -6,7 +6,8 @@ import argparse
 import json
 import sys
 
-from .core import analyze_file
+from .core import analyze_file, analyze_messages
+from .loading import load_messages_from_db
 from .rendering import print_tables, write_json, write_markdown
 
 
@@ -19,7 +20,23 @@ def analyze_main(argv: list[str] | None = None) -> int:
         "word frequency, most liked, timeline, peak activity, "
         "participation ranking).",
     )
-    parser.add_argument("file", help="Path to saved chat JSON (e.g. my_live_chat.json)")
+    parser.add_argument(
+        "file",
+        nargs="?",
+        help="Path to saved chat JSON (e.g. my_live_chat.json)",
+    )
+    parser.add_argument(
+        "--db",
+        dest="db_path",
+        default=None,
+        metavar="PATH",
+        help="Analyze a SQLite database created with `chatcap ... --db`",
+    )
+    parser.add_argument(
+        "--video-id",
+        default=None,
+        help="Only analyze this video ID (useful with --db)",
+    )
     parser.add_argument(
         "--top", type=int, default=10, help="Top-N for ranked lists (default: 10)"
     )
@@ -28,6 +45,18 @@ def analyze_main(argv: list[str] | None = None) -> int:
         default=None,
         help="Timeline bucket size: 60s, 5m, 1h, 1d "
         "(default: auto — per-minute <2h, 5-min 2–8h, hourly >8h)",
+    )
+    parser.add_argument(
+        "--moment-bucket",
+        default="30s",
+        help="Notable-moment window size (default: 30s). Examples: 30s, 1m, 2m",
+    )
+    parser.add_argument(
+        "--moment-keyword",
+        action="append",
+        default=None,
+        help="Keyword to treat as hype for moment detection (repeatable). "
+        "Defaults to a built-in list (gg, pog, clutch, omg, ...).",
     )
     parser.add_argument(
         "-o",
@@ -49,10 +78,41 @@ def analyze_main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    if args.db_path and args.file:
+        parser.error("provide either a JSON file or --db, not both.")
+    if not args.db_path and not args.file:
+        parser.error("provide a JSON file or --db PATH.")
+    if args.video_id and not args.db_path:
+        parser.error("--video-id requires --db.")
+
     try:
-        a = analyze_file(args.file, top=args.top, bucket_spec=args.bucket)
+        from .helpers import _parse_bucket
+
+        moments_bucket_seconds = _parse_bucket(args.moment_bucket)
+        if args.db_path:
+            res = load_messages_from_db(args.db_path, args.video_id)
+            a = analyze_messages(
+                res.messages,
+                top=args.top,
+                bucket_spec=args.bucket,
+                skipped=res.skipped,
+                total_in_file=res.total_in_file,
+                file_path=args.db_path,
+                has_likes=res.has_likes,
+                moments_bucket_seconds=moments_bucket_seconds,
+                moments_keywords=args.moment_keyword,
+            )
+        else:
+            a = analyze_file(
+                args.file,
+                top=args.top,
+                bucket_spec=args.bucket,
+                moments_bucket_seconds=moments_bucket_seconds,
+                moments_keywords=args.moment_keyword,
+            )
     except (OSError, ValueError, json.JSONDecodeError) as e:
-        print(f"error: cannot analyze {args.file}: {e}", file=sys.stderr)
+        source = args.db_path or args.file
+        print(f"error: cannot analyze {source}: {e}", file=sys.stderr)
         return 2
 
     if args.json_out:

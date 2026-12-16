@@ -3,10 +3,11 @@
 Run with ``python -m chatcap URL`` or ``python main.py URL``.
 Install dependencies with ``pip install -e .``.
 
-Subcommand:
-    chatcap analyze <saved.json> [--top N] [--bucket 5m]
-                                      [--json out.json] [--markdown report.md]
-         Offline analytics over a saved chat JSON file (no capture).
+Subcommands:
+    chatcap analyze <saved.json>   Offline analytics over saved chat JSON/DB.
+    chatcap watch <url>            Poll a channel/live URL and auto-capture.
+    chatcap db <list|export|query> Inspect/export SQLite captures.
+    chatcap export <file>          Export saved JSON to CSV/MD/HTML.
 """
 
 import argparse
@@ -45,6 +46,14 @@ def main() -> None:
         from .analytics import analyze_main
 
         raise SystemExit(analyze_main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "db":
+        from .db_cli import db_main
+
+        raise SystemExit(db_main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "watch":
+        from .watch import watch_main
+
+        raise SystemExit(watch_main(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "export":
         export_parser = argparse.ArgumentParser(
             description="Export a saved Chatcap JSON array."
@@ -115,11 +124,21 @@ def main() -> None:
         "or my_comments.json with --comment)",
     )
     parser.add_argument(
+        "--db",
+        dest="db_path",
+        default=None,
+        metavar="PATH",
+        help="Write messages to a SQLite database instead of JSON "
+        "(can be inspected with `chatcap db`).",
+    )
+    parser.add_argument(
         "--append",
         "-a",
         dest="append",
         action="store_true",
-        help="Append to an existing output file instead of overwriting.",
+        help="Append to an existing output file instead of overwriting. "
+        "For JSON captures this also resumes from the saved continuation state "
+        "(if present). SQLite captures (--db) always append and resume automatically.",
     )
     parser.add_argument(
         "--keyword",
@@ -145,6 +164,9 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    if args.db_path and args.output:
+        parser.error("--db and -o/--output are mutually exclusive.")
+
     # Collect URLs from both positional args and batch file
     urls = list(args.video_urls)
     if args.batch_file:
@@ -167,6 +189,7 @@ def main() -> None:
             keywords=args.keywords,
             users=args.users,
             append=args.append,
+            db_path=args.db_path,
         ).run()
     else:
         # Multiple URLs: use batch processor
@@ -180,5 +203,6 @@ def main() -> None:
             users=args.users,
             append=args.append,
             max_workers=args.workers,
+            db_path=args.db_path,
         )
         processor.run()

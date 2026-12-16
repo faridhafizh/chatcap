@@ -18,6 +18,7 @@ from .helpers import (
 )
 from .loading import load_messages
 from .models import Analysis, UserStats
+from .moments import DEFAULT_BUCKET_SECONDS, detect_moments
 from .text import tokenize_words
 
 
@@ -30,6 +31,8 @@ def analyze_messages(
     total_in_file: int | None = None,
     file_path: str = "",
     has_likes: bool = False,
+    moments_bucket_seconds: int = DEFAULT_BUCKET_SECONDS,
+    moments_keywords: list[str] | None = None,
 ) -> Analysis:
     """Run all six metrics over loaded messages. Pure function (no I/O)."""
     if total_in_file is None:
@@ -320,6 +323,27 @@ def analyze_messages(
         for i, u in enumerate(ranked[:top])
     ]
 
+    # ---- 7. Notable moments -----------------------------------------------
+    try:
+        moments = detect_moments(
+            messages,
+            bucket_seconds=moments_bucket_seconds,
+            keywords=moments_keywords,
+            top_messages=3,
+        )
+    except ValueError as e:
+        moments = []
+        a.moments_note = f"Moment detection skipped: {e}"
+
+    a.notable_moments = moments[: max(top, 10)]
+    a.summary["notable_moments"] = len(a.notable_moments)
+    a.summary["moments_bucket_seconds"] = moments_bucket_seconds
+    if not a.notable_moments and not a.moments_note:
+        if offsets or dts:
+            a.moments_note = "No notable moments detected (chat stayed steady)."
+        else:
+            a.moments_note = "No moment data (no parseable datetime or offset)."
+
     return a
 
 
@@ -328,6 +352,8 @@ def analyze_file(
     *,
     top: int = 10,
     bucket_spec: str | None = None,
+    moments_bucket_seconds: int = DEFAULT_BUCKET_SECONDS,
+    moments_keywords: list[str] | None = None,
 ) -> Analysis:
     res = load_messages(path)
     return analyze_messages(
@@ -338,4 +364,6 @@ def analyze_file(
         total_in_file=res.total_in_file,
         file_path=str(path),
         has_likes=res.has_likes,
+        moments_bucket_seconds=moments_bucket_seconds,
+        moments_keywords=moments_keywords,
     )

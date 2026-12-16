@@ -43,6 +43,8 @@ class Analysis:
     timeline: list[dict] = field(default_factory=list)
     peak_activity: dict = field(default_factory=dict)
     participation_ranking: list[dict] = field(default_factory=list)
+    notable_moments: list[dict] = field(default_factory=list)
+    moments_note: str = ""
     skipped: int = 0
     total_in_file: int = 0
     file_path: str = ""

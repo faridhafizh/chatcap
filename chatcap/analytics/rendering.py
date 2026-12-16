@@ -176,6 +176,33 @@ def print_tables(a: Analysis, top: int = 10) -> None:
             )
         )
 
+    print()
+    if a.notable_moments:
+        print("Notable moments (top spikes / hype windows):")
+        rows = []
+        for i, m in enumerate(a.notable_moments[:top], start=1):
+            top = (m.get("top_messages") or [{}])[0]
+            excerpt = f"{top.get('user', '?')}: {top.get('text', '')}"[:60]
+            rows.append(
+                [
+                    i,
+                    m.get("start_label", ""),
+                    f"?t={m.get('youtube_t', '')}",
+                    m.get("message_count", 0),
+                    m.get("msgs_per_min", 0),
+                    ",".join(m.get("triggers") or []),
+                    excerpt,
+                ]
+            )
+        print(
+            _ascii_table(
+                ["#", "Time", "Jump", "Msgs", "Msgs/min", "Triggers", "Top message"],
+                rows,
+            )
+        )
+    else:
+        print(f"Notable moments: {a.moments_note or 'none detected'}")
+
 
 def to_json_dict(a: Analysis) -> dict:
     return {
@@ -192,6 +219,10 @@ def to_json_dict(a: Analysis) -> dict:
         "timeline": a.timeline,
         "peak_activity": a.peak_activity,
         "participation_ranking": a.participation_ranking,
+        "notable_moments": {
+            "note": a.moments_note,
+            "items": a.notable_moments,
+        },
     }
 
 
@@ -306,6 +337,33 @@ def to_markdown(a: Analysis) -> str:
             f"| {r['likes_received']} | {r['avg_msg_length']} | {r['participation_score']} |"
         )
     L.append("")
+
+    L.append("## Notable Moments")
+    L.append("")
+    if a.moments_note:
+        L.append(f"> {a.moments_note}")
+        L.append("")
+    if a.notable_moments:
+        L.append("| # | Time | Jump | Msgs/min | z | Triggers | Top message |")
+        L.append("| -: | --- | --- | -: | -: | --- | --- |")
+        for i, m in enumerate(a.notable_moments, start=1):
+            top = m.get("top_messages") or []
+            top_text = ""
+            if top:
+                t = top[0]
+                top_text = f"{t.get('user', '?')}: {t.get('text', '')}".replace(
+                    "|", "\\|"
+                )
+            triggers = ", ".join(m.get("triggers") or [])
+            L.append(
+                f"| {i} | {m.get('start_label', '—')} | `?t={m.get('youtube_t', '')}` | "
+                f"{m.get('msgs_per_min', 0)} | {m.get('z_score', 0)} | {triggers} | {top_text} |"
+            )
+        L.append("")
+    else:
+        L.append("_No notable moments detected._")
+        L.append("")
+
     return "\n".join(L)
 
 

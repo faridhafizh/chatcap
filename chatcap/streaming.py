@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import contextlib
 import re
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime
+from typing import Any
 
 from dateutil import parser as date_parser
 
@@ -19,12 +21,22 @@ class ChatStreamer:
     polling loop and yields each message as soon as it arrives.
     """
 
-    def __init__(self, video_url: str, stop: threading.Event) -> None:
+    def __init__(
+        self,
+        video_url: str,
+        stop: threading.Event,
+        *,
+        resume_state: dict[str, Any] | None = None,
+        on_state: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
         self.dl = _Downloader()
         self.video_url = video_url
         self.stop = stop
         self.status = ""
         self.finished_reason = ""
+        self.resume_state = resume_state or {}
+        self.on_state = on_state
+        self.state: dict[str, Any] = {}
 
     def _get(self, api_key: str, version: str, cont: str, live: bool) -> dict:
         return self.dl.get_live_chat_data(
@@ -82,6 +94,13 @@ class ChatStreamer:
         m["timestamp"] = ("-" if ms < 0 else "") + self.dl.ms_to_timestamp(abs(ms))
         m["video_offset_ms"] = str(ms)
 
+    def _emit_state(self, **fields: Any) -> None:
+        self.state.update(fields)
+        if self.on_state:
+            # State persistence is best-effort; never kill capture.
+            with contextlib.suppress(Exception):
+                self.on_state(dict(self.state))
+
     def messages(self) -> Iterator[dict]:
         dl, stop = self.dl, self.stop
         video_id = dl.extract_video_id(self.video_url)
@@ -103,24 +122,63 @@ class ChatStreamer:
         looks_live = bool(re.search(r'"isLive"\s*:\s*true', html))
         live = looks_live
 
-        self.status = "Connecting to chat…"
+        resume = (
+            self.resume_state if self.resume_state.get("video_id") == video_id else {}
+        )
+        resumed = False
+        if resume.get("continuation"):
+            # Trust the saved mode when present; otherwise keep detected mode.
+            if isinstance(resume.get("is_live"), bool):
+                live = bool(resume["is_live"])
+            cont = str(resume["continuation"])
+            resumed = True
+
+        self.status = "Resuming chat…" if resumed else "Connecting to chat…"
         try:
             data = self._get(api_key, version, cont, live)
         except Exception as e:
-            if "400" not in str(e):
+            if resumed:
+                # Stale continuation/token mismatch — fall back to a fresh one.
+                live = looks_live
+                cont = dl.find_continuation(yid) or cont
+                data = self._get(api_key, version, cont, live)
+                resumed = False
+                self.status = "Connecting to chat…"
+            elif "400" not in str(e):
                 raise
-            live = not live
-            data = self._get(api_key, version, cont, live)
+            else:
+                live = not live
+                data = self._get(api_key, version, cont, live)
 
-        start = self._stream_start(html, video_id) if live else None
+        start = None
+        if live:
+            saved_start = resume.get("start_timestamp")
+            if resumed and isinstance(saved_start, (int, float)):
+                start = float(saved_start)
+            else:
+                start = self._stream_start(html, video_id)
 
         seen_ids: set[str] = set()
         seen_conts: set[str] = set()
+        if resumed:
+            for key in ("seen_conts", "seen_conts_tail"):
+                for c in resume.get(key) or []:
+                    if isinstance(c, str) and c:
+                        seen_conts.add(c)
         idle_polls = 0
         self.status = "live" if live else "replay"
+        self._emit_state(
+            video_id=video_id,
+            continuation=cont,
+            is_live=live,
+            start_timestamp=start,
+            last_offset_ms=resume.get("last_offset_ms"),
+            status=self.status,
+        )
 
         while not stop.is_set():
             msgs, _ = dl.parse_live_chat_messages(data)
+            last_offset_ms = self.state.get("last_offset_ms")
             for m in msgs:
                 mid = m.get("message_id")
                 if mid:
@@ -129,12 +187,24 @@ class ChatStreamer:
                     seen_ids.add(mid)
                 if start is not None:
                     self._stamp(m, start)
+                off = m.get("video_offset_ms")
+                try:
+                    if off is not None and str(off) != "":
+                        last_offset_ms = int(float(str(off)))
+                except (TypeError, ValueError):
+                    pass
                 yield m
 
             nxt = dl.extract_next_continuation(data)
             if not nxt:
                 if not live:
                     self.finished_reason = "End of replay."
+                    self._emit_state(
+                        continuation=cont,
+                        finished_reason=self.finished_reason,
+                        last_offset_ms=last_offset_ms,
+                        status="ended",
+                    )
                     return
                 idle_polls += 1
                 if idle_polls >= 5:
@@ -147,6 +217,11 @@ class ChatStreamer:
                     except Exception:
                         pass
                 if not nxt:
+                    self._emit_state(
+                        continuation=cont,
+                        last_offset_ms=last_offset_ms,
+                        status=self.status,
+                    )
                     if stop.wait(5):
                         return
                     nxt = cont
@@ -155,9 +230,26 @@ class ChatStreamer:
 
             if not live and nxt in seen_conts:
                 self.finished_reason = "End of replay."
+                self._emit_state(
+                    continuation=cont,
+                    finished_reason=self.finished_reason,
+                    last_offset_ms=last_offset_ms,
+                    status="ended",
+                )
                 return
             seen_conts.add(nxt)
+            # Keep state small.
+            if len(seen_conts) > 5000:
+                seen_conts = set(list(seen_conts)[-2000:])
             cont = nxt
+            self._emit_state(
+                continuation=cont,
+                is_live=live,
+                start_timestamp=start,
+                last_offset_ms=last_offset_ms,
+                seen_conts=list(seen_conts)[-200:],
+                status=self.status,
+            )
 
             delay = self._timeout_s(data, 1.0) if live else 0.08
             if stop.wait(delay):
@@ -169,6 +261,7 @@ class ChatStreamer:
                 if not live:
                     raise
                 self.status = f"Retrying after error: {e}"
+                self._emit_state(status=self.status, continuation=cont)
                 if stop.wait(10):
                     return
                 data = {}

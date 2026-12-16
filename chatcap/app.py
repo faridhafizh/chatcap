@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import sqlite3
 import threading
 import time
 
@@ -14,7 +15,8 @@ from textual.message import Message
 from textual.widgets import Footer, Header, RichLog, Static
 
 from .comments import CommentScraper
-from .storage import save_json_atomic
+from .db import ChatDatabase, video_id_from_url
+from .storage import load_resume_state, save_json_atomic, save_resume_state
 from .streaming import ChatStreamer
 from .utils import PLAIN_TYPES, make_filter, user_color
 from .worker_control import _Stop
@@ -70,13 +72,20 @@ class ChatcapApp(App):
         keywords: list[str] | None = None,
         users: list[str] | None = None,
         append: bool = False,
+        db_path: str | None = None,
     ):
         super().__init__()
         self.video_url = video_url
         self.comment_mode = comment_mode
-        self.output_file = output_file or (
-            "my_comments.json" if comment_mode else "my_live_chat.json"
-        )
+        self.db_path = db_path
+        self.db: ChatDatabase | None = None
+        if db_path:
+            self.output_file = db_path
+            self.db = ChatDatabase(db_path, video_id=video_id_from_url(video_url))
+        else:
+            self.output_file = output_file or (
+                "my_comments.json" if comment_mode else "my_live_chat.json"
+            )
         self.count = 0
         self.saved: list[dict] = []
         self._stop = threading.Event()
@@ -86,8 +95,11 @@ class ChatcapApp(App):
         self._last_save = 0.0
         self._seen_ids: set[str] = set()
         self._filter = make_filter(keywords, users)
+        self._resume_state: dict | None = None
+        self._streamer: ChatStreamer | None = None
+        self._video_id = video_id_from_url(video_url)
 
-        if append:
+        if append and not db_path:
             try:
                 with open(self.output_file, encoding="utf-8") as f:
                     data = json.load(f)
@@ -100,6 +112,12 @@ class ChatcapApp(App):
             except (OSError, json.JSONDecodeError, TypeError, ValueError):
                 self.saved = []
                 self._seen_ids = set()
+
+        # Resume state: DB stores it in meta; JSON uses a sidecar file.
+        if self.db is not None:
+            self._resume_state = self.db.get_resume_state(self._video_id)
+        elif append:
+            self._resume_state = load_resume_state(self.output_file)
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -129,14 +147,29 @@ class ChatcapApp(App):
         )
         self._thread.start()
 
+    def _save_resume_state(self) -> None:
+        state = self._streamer.state if self._streamer else None
+        if not state:
+            return
+        if self.db is not None:
+            self.db.set_resume_state(self._video_id, state)
+        else:
+            # Save sidecar so `--append` can resume after a crash/interruption.
+            save_resume_state(self.output_file, state)
+
     def _save(self, force: bool = False) -> None:
-        """Write the JSON file (throttled to once a second unless forced)."""
+        """Persist pending data (throttled to once a second unless forced)."""
         now = time.monotonic()
         if not force and now - self._last_save < 1.0:
             return
         with self._save_lock:
             self._last_save = now
-            save_json_atomic(list(self.saved), self.output_file)
+            if self.db is not None:
+                self.db.flush()
+            else:
+                save_json_atomic(list(self.saved), self.output_file)
+            with contextlib.suppress(Exception):
+                self._save_resume_state()
 
     def _handle(self, msg: dict) -> None:
         """Store, persist and display one message (called from the worker thread)."""
@@ -150,7 +183,17 @@ class ChatcapApp(App):
                 return
             if mid:
                 self._seen_ids.add(mid)
-            self.saved.append(msg)
+            if self.db is None:
+                self.saved.append(msg)
+        if self.db is not None:
+            try:
+                self.db.insert(msg)
+            except sqlite3.Error as e:
+                self.post_message(
+                    StreamState("error", f"Could not write database: {e}")
+                )
+                self._stop.set()
+                raise _Stop from e
         try:
             self._save()
         except OSError as e:
@@ -167,7 +210,13 @@ class ChatcapApp(App):
                 scraper.run(self._handle)
                 reason = scraper.finished_reason
             else:
-                streamer = ChatStreamer(self.video_url, self._stop)
+                streamer = ChatStreamer(
+                    self.video_url,
+                    self._stop,
+                    resume_state=self._resume_state,
+                    on_state=lambda s: None,
+                )
+                self._streamer = streamer
                 for msg in streamer.messages():
                     self._handle(msg)
                 reason = streamer.finished_reason
@@ -259,10 +308,18 @@ class ChatcapApp(App):
             Text(f"ERROR: {message}", style="bold red")
         )
 
+    def on_unmount(self) -> None:
+        if self.db is not None:
+            with contextlib.suppress(Exception):
+                self.db.close()
+
     async def action_quit(self) -> None:
         self._stop.set()
         with contextlib.suppress(Exception):
             self._save(force=True)
+        if self.db is not None:
+            with contextlib.suppress(Exception):
+                self.db.close()
         self.exit()
 
     def action_clear(self) -> None:

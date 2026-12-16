@@ -85,9 +85,17 @@ chatcap "https://www.youtube.com/watch?v=VIDEO_ID" -o stream_2026-11-02.json
 
 | Argument | Description | Default |
 |---|---|---|
-| `video_url` | YouTube video URL (required) | — |
+| `video_url` | YouTube video URL(s) | — |
+| `--batch`, `-b` | File containing URLs (one per line, `#` comments ignored) | — |
 | `--comment`, `--comments` | Scrape regular comments (including replies) instead of streaming live chat | off |
 | `-o`, `--output` | Output JSON file path | `my_live_chat.json` / `my_comments.json` |
+| `--db` | Write to a SQLite database instead of JSON (recommended for long/repeated captures) | — |
+| `--append`, `-a` | Append to existing JSON output; also resumes from saved continuation state when available | off |
+| `--keyword` | Filter by keyword (repeatable, case-insensitive substring) | — |
+| `--user` | Filter by user name/id (repeatable, case-insensitive substring) | — |
+| `--workers`, `-w` | Max parallel workers for batch mode | auto |
+
+SQLite captures are deduped by `message_id` and store the full original message (`raw_json`) for round-tripping. For JSON captures, use `--append` to continue after an interruption (Chatcap saves a `.state.json` sidecar for continuation resume).
 
 ### Keyboard shortcuts
 
@@ -171,6 +179,27 @@ untuk hasil export. Panduan lengkap, arsitektur, dan troubleshooting ada di
 [`extension/README.md`](extension/README.md). (Backend native messaging Phase 1
 masih disimpan di `extension/native-host/` sebagai fallback opsional.)
 
+## Watch mode (auto-capture when live)
+
+Poll a channel/`@handle/live`/video URL and start capture automatically when it goes live:
+
+```bash
+chatcap watch "https://www.youtube.com/@CHANNEL/live" --db chats.db
+chatcap watch "https://www.youtube.com/channel/UC.../live" --db chats.db --interval 30 --once
+```
+
+Watch mode reuses the normal capture pipeline (filters, DB/JSON output, resume/dedupe). Use `--db` for repeated sessions.
+
+## Database commands (SQLite)
+
+When you capture with `--db`, inspect or export the database with:
+
+```bash
+chatcap db list chats.db
+chatcap db export chats.db -o export.json
+chatcap db query chats.db "SELECT video_id, COUNT(*) AS n FROM messages GROUP BY video_id"
+```
+
 ## Chat Analytics & Statistics
 
 Analyze a saved chat file offline — no re-capture needed:
@@ -184,8 +213,12 @@ chatcap analyze my_comments.json --json analytics.json --markdown report.md
 | Argument | Description | Default |
 |---|---|---|
 | `file` | Saved chat JSON (live chat or comments) | — |
+| `--db` | Analyze a SQLite capture database instead of JSON | — |
+| `--video-id` | Scope DB analysis to one video ID | — |
 | `--top` | Top-N for ranked lists | `10` |
 | `--bucket` | Timeline bucket: `60s`, `5m`, `1h`, `1d` | auto (per-minute <2h, 5-min 2–8h, hourly >8h) |
+| `--moment-bucket` | Notable-moment window size | `30s` |
+| `--moment-keyword` | Hype keyword for moment detection (repeatable) | built-in list |
 | `-o`, `--json` | Also write machine-readable JSON | — |
 | `--markdown` | Also write a Markdown report with ASCII charts | — |
 | `--no-tables` | Suppress terminal tables (useful when writing files) | off |
@@ -196,6 +229,7 @@ chatcap analyze my_comments.json --json analytics.json --markdown report.md
 - **Most Liked Comments** — by `like_count` when present; reports "no like data" for live chat (which has no likes) instead of faking it.
 - **Message Frequency Timeline** — bucketed counts by `datetime` (fallback `video_offset_ms`), empty buckets as `0`.
 - **Peak Chat Activity** — busiest bucket + top 3 peaks.
+- **Notable Moments** — spike/super-chat/keyword-surge windows with top messages and a YouTube `?t=` jump marker.
 - **User Participation Ranking** — composite score table (messages + share + likes + avg message length) with all components shown.
 
 Outputs: Rich terminal tables, structured JSON, and a Markdown report with ASCII bar charts. Zero new dependencies — single-pass `Counter`-based aggregation that handles 10k–100k+ messages efficiently.
@@ -205,12 +239,13 @@ Outputs: Rich terminal tables, structured JSON, and a Markdown report with ASCII
 ```
 chatcap/                          # Python package
 ├── cli.py                        # Argument parsing and entry points
-├── analytics/                    # Offline JSON analysis (focused subpackage)
+├── analytics/                    # Offline JSON/SQLite analysis (focused subpackage)
 │   ├── __init__.py               # Stable public API (re-exports)
 │   ├── cli.py                    # `chatcap analyze` CLI
 │   ├── core.py                   # Single-pass metric engine
-│   ├── loading.py                # Defensive JSON loading
+│   ├── loading.py                # Defensive JSON/DB loading
 │   ├── models.py                 # Result dataclasses
+│   ├── moments.py                # Notable-moment (spike/hype) detection
 │   ├── helpers.py                # Time / message-field helpers
 │   ├── text.py                   # Tokenization
 │   ├── rendering.py              # Tables, JSON, Markdown output
@@ -221,19 +256,22 @@ chatcap/                          # Python package
 ├── batch_app.py                  # Textual TUI for batch mode
 ├── batch_messages.py             # Shared Textual messages
 ├── comments.py                   # Comment scraper built on yt-dlp
+├── db.py                         # SQLite storage (WAL, dedupe, resume state)
+├── db_cli.py                     # `chatcap db` list/export/query commands
 ├── downloader.py                 # yt-chat-downloader subclass: type/timestamp fixes
 ├── exporters.py                  # Privacy-aware CLI exporters (JSON/CSV/MD/HTML)
 ├── launcher.py                   # Launcher TUI
-├── storage.py                    # Atomic JSON writer
+├── storage.py                    # Atomic JSON writer + resume-state sidecar
 ├── streaming.py                  # Live chat / replay polling loop (generator-based)
 ├── utils.py                      # Filter + deterministic per-user color palette
+├── watch.py                      # Watch channel/live URL and auto-capture
 ├── worker_control.py             # Cooperative stop signal for the worker thread
 ├── __init__.py
 └── __main__.py
 ```
 
 - A background worker thread fetches data while the Textual UI renders it, so the interface stays responsive.
-- Every message is appended to an in-memory list and flushed to disk through `save_json_atomic`.
+- Messages are persisted incrementally (atomic JSON or SQLite WAL). Capture state (continuation/offset) is saved so interrupted runs can resume.
 - In comment mode, `yt-dlp`'s internal comment generator is wrapped so comments show up in the UI as they arrive instead of only at the very end.
 
 ## Project structure
