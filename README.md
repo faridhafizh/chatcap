@@ -65,7 +65,7 @@ Equivalent ways to run it:
 ```bash
 chatcap "https://www.youtube.com/watch?v=VIDEO_ID"
 python -m chatcap "https://www.youtube.com/watch?v=VIDEO_ID"
-python index.py "https://www.youtube.com/watch?v=VIDEO_ID"
+python main.py "https://www.youtube.com/watch?v=VIDEO_ID"
 ```
 
 ### Examples
@@ -190,7 +190,7 @@ chatcap analyze my_comments.json --json analytics.json --markdown report.md
 | `--markdown` | Also write a Markdown report with ASCII charts | — |
 | `--no-tables` | Suppress terminal tables (useful when writing files) | off |
 
-**Metrics** (all implemented in `chatcap/analytics.py`):
+**Metrics** (all implemented in the `chatcap/analytics/` subpackage):
 - **Most Active Users** — raw message count per user (share %, handle, type split).
 - **Most Repeated Words** — lowercase + punctuation/URL/mention-stripped tokens, EN stopwords & <3-char words dropped; emojis ranked separately.
 - **Most Liked Comments** — by `like_count` when present; reports "no like data" for live chat (which has no likes) instead of faking it.
@@ -203,16 +203,33 @@ Outputs: Rich terminal tables, structured JSON, and a Markdown report with ASCII
 ## How it works
 
 ```
-chatcap/
-├── cli.py            # Argument parsing and entry point
-├── analytics.py      # Chat Analytics & Statistics (offline JSON analysis)
-├── app.py            # Textual TUI: status bar, log, key bindings, worker thread
-├── streaming.py      # Live chat / replay polling loop (generator-based)
-├── comments.py       # Comment scraper built on yt-dlp
-├── downloader.py     # yt-chat-downloader subclass: Super Chat/membership detection, timestamp fixes
-├── storage.py        # Atomic JSON writer
-├── utils.py          # Deterministic per-user color palette
-└── worker_control.py # Cooperative stop signal for the worker thread
+chatcap/                          # Python package
+├── cli.py                        # Argument parsing and entry points
+├── analytics/                    # Offline JSON analysis (focused subpackage)
+│   ├── __init__.py               # Stable public API (re-exports)
+│   ├── cli.py                    # `chatcap analyze` CLI
+│   ├── core.py                   # Single-pass metric engine
+│   ├── loading.py                # Defensive JSON loading
+│   ├── models.py                 # Result dataclasses
+│   ├── helpers.py                # Time / message-field helpers
+│   ├── text.py                   # Tokenization
+│   ├── rendering.py              # Tables, JSON, Markdown output
+│   ├── constants.py              # Stopwords, regexes, buckets
+│   └── __main__.py               # `python -m chatcap.analytics`
+├── app.py                        # Textual TUI: status bar, log, keys, worker thread
+├── batch.py                      # Batch processor for multiple URLs
+├── batch_app.py                  # Textual TUI for batch mode
+├── batch_messages.py             # Shared Textual messages
+├── comments.py                   # Comment scraper built on yt-dlp
+├── downloader.py                 # yt-chat-downloader subclass: type/timestamp fixes
+├── exporters.py                  # Privacy-aware CLI exporters (JSON/CSV/MD/HTML)
+├── launcher.py                   # Launcher TUI
+├── storage.py                    # Atomic JSON writer
+├── streaming.py                  # Live chat / replay polling loop (generator-based)
+├── utils.py                      # Filter + deterministic per-user color palette
+├── worker_control.py             # Cooperative stop signal for the worker thread
+├── __init__.py
+└── __main__.py
 ```
 
 - A background worker thread fetches data while the Textual UI renders it, so the interface stays responsive.
@@ -223,14 +240,46 @@ chatcap/
 
 ```
 chatcap/
+├── chatcap/                    # Python package (see "How it works")
+├── extension/                  # Chrome / Edge extension (browser-native engine)
+│   ├── src/core/               # Shared engine modules; parse.js / analytics.js are barrels
+│   ├── src/background/         # CaptureEngine
+│   ├── src/storage/            # IndexedDB layer
+│   ├── sidepanel/              # Panel entry + focused UI helpers
+│   ├── background/             # MV3 service worker
+│   ├── offscreen/, options/, report/, content/, rules/, icons/
+│   ├── native-host/            # Optional legacy Phase 1 fallback (Python)
+│   ├── tests/                  # Node tests (*.test.js)
+│   ├── tools/                  # Smoke scripts
+│   └── manifest.json
+├── tests/                      # Python tests (pytest)
 ├── Example/                    # Sample JSON output
 │   ├── Youtube-Live-Chats.json
 │   └── Youtube-VOD-Comments.json
-├── chatcap/                    # Python package
-├── index.py                    # Compatibility entry point
-├── pyproject.toml              # Packaging and dependencies
+├── main.py                     # Compatibility entry point
+├── pyproject.toml              # Packaging + Python tooling config
+├── requirements.txt
+├── CONTRIBUTING.md             # Standards, layout and commands
+├── .editorconfig
 ├── LICENSE
 └── README.md
+```
+
+## Development
+
+Standards, layout and commands are documented in [CONTRIBUTING.md](CONTRIBUTING.md).
+Quick check:
+
+```bash
+# Python — from the repository root
+pip install -e ".[dev]"
+ruff check . && black --check . && python -m pytest tests -q
+
+# JavaScript — from extension/
+cd extension
+npm install
+npm run check    # prettier --check + eslint + node --test
+npm run format   # auto-format
 ```
 
 ## Troubleshooting

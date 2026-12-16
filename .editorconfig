@@ -1,0 +1,31 @@
+# https://editorconfig.org
+# Global standard: UTF-8, LF, final newline, no trailing whitespace.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+# Python — PEP 8 / Black / Ruff
+[*.py]
+indent_size = 4
+max_line_length = 88
+
+# JavaScript / TypeScript — StandardJS-ish / Prettier
+[*.{js,mjs,cjs,ts,tsx}]
+indent_size = 2
+max_line_length = 80
+
+[*.{json,jsonc,yml,yaml}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+max_line_length = off
+
+[Makefile]
+indent_style = tab

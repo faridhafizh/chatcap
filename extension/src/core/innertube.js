@@ -7,25 +7,43 @@
 // rewrites it to the YouTube web origin before the request leaves the browser.
 
 import {
-  parseChatActions, parseCommentItemsWithEntities, collectCommentEntities, tokenFromNode,
+  parseChatActions,
+  parseCommentItemsWithEntities,
+  collectCommentEntities,
+  tokenFromNode,
 } from "./parse.js";
 
 const JSON_MARKERS = [
-  "var ytInitialData =", 'window["ytInitialData"] =', "ytInitialData =",
-  "var ytInitialPlayerResponse =", 'window["ytInitialPlayerResponse"] =',
-  "ytInitialPlayerResponse =", "ytcfg.set(",
+  "var ytInitialData =",
+  'window["ytInitialData"] =',
+  "ytInitialData =",
+  "var ytInitialPlayerResponse =",
+  'window["ytInitialPlayerResponse"] =',
+  "ytInitialPlayerResponse =",
+  "ytcfg.set(",
 ];
 
 export function validateUrl(url) {
   let host = "";
-  try { host = new URL(String(url)).hostname.toLowerCase(); } catch { return false; }
-  return host === "youtube.com" || host === "youtu.be" || host.endsWith(".youtube.com");
+  try {
+    host = new URL(String(url)).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return (
+    host === "youtube.com" ||
+    host === "youtu.be" ||
+    host.endsWith(".youtube.com")
+  );
 }
 
 export function extractVideoId(url) {
   const s = String(url || "");
-  return (/^https?:\/\/(?:www\.|m\.|music\.)?youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/)([\w-]{11})/.exec(s)
-    || /^https?:\/\/youtu\.be\/([\w-]{11})/.exec(s))?.[1] || "";
+  return (
+    (/^https?:\/\/(?:www\.|m\.|music\.)?youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/)([\w-]{11})/.exec(
+      s,
+    ) || /^https?:\/\/youtu\.be\/([\w-]{11})/.exec(s))?.[1] || ""
+  );
 }
 
 function matchBalanced(text, start, open, close) {
@@ -40,7 +58,10 @@ function matchBalanced(text, start, open, close) {
       else if (ch === '"') inString = false;
       continue;
     }
-    if (ch === '"') { inString = true; continue; }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
     if (ch === open) depth++;
     else if (ch === close && --depth === 0) return text.slice(start, i + 1);
   }
@@ -61,31 +82,49 @@ export function extractJsonAfter(text, markers = JSON_MARKERS) {
     if (open !== "{" && open !== "[") continue;
     const raw = matchBalanced(text, pos, open, open === "{" ? "}" : "]");
     if (!raw) continue;
-    try { return JSON.parse(raw); } catch { /* try the next marker */ }
+    try {
+      return JSON.parse(raw);
+    } catch {
+      /* try the next marker */
+    }
   }
   return null;
 }
 
 export function parsePageConfig(html) {
   const apiKey = /"INNERTUBE_API_KEY"\s*:\s*"([^"]+)"/.exec(html)?.[1] || "";
-  const clientVersion = /"INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"/.exec(html)?.[1]
-    || "2.20250312.04.00";
+  const clientVersion =
+    /"INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"/.exec(html)?.[1] ||
+    "2.20250312.04.00";
   const initialData = extractJsonAfter(html, JSON_MARKERS);
   const playerResponse = extractJsonAfter(html, JSON_MARKERS.slice(3, 6));
-  const startString = /"startTimestamp"\s*:\s*"([^"]+)"/.exec(html)?.[1]
-    || playerResponse?.microformat?.playerMicroformatRenderer?.liveBroadcastDetails?.startTimestamp
-    || "";
-  const publish = playerResponse?.microformat?.playerMicroformatRenderer?.publishDate || "";
-  const liveDetails = playerResponse?.microformat?.playerMicroformatRenderer?.liveBroadcastDetails || {};
+  const startString =
+    /"startTimestamp"\s*:\s*"([^"]+)"/.exec(html)?.[1] ||
+    playerResponse?.microformat?.playerMicroformatRenderer?.liveBroadcastDetails
+      ?.startTimestamp ||
+    "";
+  const publish =
+    playerResponse?.microformat?.playerMicroformatRenderer?.publishDate || "";
+  const liveDetails =
+    playerResponse?.microformat?.playerMicroformatRenderer
+      ?.liveBroadcastDetails || {};
   const streamStartMs = Date.parse(startString) || Date.parse(publish) || null;
   // `isLiveContent` is also true for finished streams, so only treat a video
   // as live when the player says it is broadcasting right now.
-  const isLive = liveDetails.isLiveNow === true
-    || playerResponse?.videoDetails?.isLive === true
-    || /"isLiveNow"\s*:\s*true/.test(html)
-    || /"isLive"\s*:\s*true/.test(html);
+  const isLive =
+    liveDetails.isLiveNow === true ||
+    playerResponse?.videoDetails?.isLive === true ||
+    /"isLiveNow"\s*:\s*true/.test(html) ||
+    /"isLive"\s*:\s*true/.test(html);
 
-  return { apiKey, clientVersion, initialData, playerResponse, isLive, streamStartMs };
+  return {
+    apiKey,
+    clientVersion,
+    initialData,
+    playerResponse,
+    isLive,
+    streamStartMs,
+  };
 }
 
 export async function fetchWatchPage(videoId, fetchFn = fetch) {
@@ -93,7 +132,8 @@ export async function fetchWatchPage(videoId, fetchFn = fetch) {
     credentials: "omit",
     headers: { "Accept-Language": "en-US,en;q=0.9" },
   });
-  if (!response.ok) throw new Error(`YouTube page returned HTTP ${response.status}`);
+  if (!response.ok)
+    throw new Error(`YouTube page returned HTTP ${response.status}`);
   return parsePageConfig(await response.text());
 }
 
@@ -104,12 +144,14 @@ export function findContinuations(obj) {
   const walk = (node, path) => {
     if (!node || typeof node !== "object" || seenObjects.has(node)) return;
     seenObjects.add(node);
-    const command = node.continuationCommand
-      || node.continuationEndpoint?.continuationCommand
-      || null;
-    const token = command?.token
-      || node.nextContinuationData?.continuation
-      || node.continuation;
+    const command =
+      node.continuationCommand ||
+      node.continuationEndpoint?.continuationCommand ||
+      null;
+    const token =
+      command?.token ||
+      node.nextContinuationData?.continuation ||
+      node.continuation;
     if (typeof token === "string" && token && !seenTokens.has(token)) {
       seenTokens.add(token);
       found.push({
@@ -119,7 +161,8 @@ export function findContinuations(obj) {
         targetId: command?.command?.showReloadUiCommand?.targetId || "",
       });
     }
-    for (const [key, value] of Object.entries(node)) walk(value, `${path}/${key}`);
+    for (const [key, value] of Object.entries(node))
+      walk(value, `${path}/${key}`);
   };
   walk(obj, "");
   return found;
@@ -129,11 +172,17 @@ function continuationScore(entry, kind) {
   const path = entry.path.toLowerCase();
   const target = String(entry.targetId || "").toLowerCase();
   if (kind === "chat") {
-    if (path.includes("livechat") || path.includes("conversationbar")
-      || target.includes("live-chat") || target.includes("chat")) return 10;
+    if (
+      path.includes("livechat") ||
+      path.includes("conversationbar") ||
+      target.includes("live-chat") ||
+      target.includes("chat")
+    )
+      return 10;
     return 0;
   }
-  if (path.includes("commentsection") || target.includes("comments-section")) return 10;
+  if (path.includes("commentsection") || target.includes("comments-section"))
+    return 10;
   if (path.includes("comment")) return 8;
   if (path.includes("itemsectionrenderer")) return 2;
   return 0;
@@ -148,15 +197,20 @@ function bestContinuation(obj, kind) {
 }
 
 export const findChatContinuation = (obj) => bestContinuation(obj, "chat");
-export const findCommentContinuation = (obj) => bestContinuation(obj, "comments");
+export const findCommentContinuation = (obj) =>
+  bestContinuation(obj, "comments");
 
 function findTimeoutMs(obj) {
   let found = null;
   const seen = new WeakSet();
   const walk = (node) => {
-    if (found != null || !node || typeof node !== "object" || seen.has(node)) return;
+    if (found != null || !node || typeof node !== "object" || seen.has(node))
+      return;
     seen.add(node);
-    if (Number.isFinite(node.timeoutMs)) { found = node.timeoutMs; return; }
+    if (Number.isFinite(node.timeoutMs)) {
+      found = node.timeoutMs;
+      return;
+    }
     for (const value of Object.values(node)) walk(value);
   };
   walk(obj);
@@ -164,23 +218,37 @@ function findTimeoutMs(obj) {
 }
 
 function post(endpoint, apiKey, clientVersion, body, fetchFn) {
-  return fetchFn(`https://www.youtube.com/youtubei/v1/${endpoint}?key=${encodeURIComponent(apiKey)}&prettyPrint=false`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Youtube-Client-Name": "1",
-      "X-Youtube-Client-Version": clientVersion,
+  return fetchFn(
+    `https://www.youtube.com/youtubei/v1/${endpoint}?key=${encodeURIComponent(apiKey)}&prettyPrint=false`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Youtube-Client-Name": "1",
+        "X-Youtube-Client-Version": clientVersion,
+      },
+      body: JSON.stringify({
+        context: {
+          client: { clientName: "WEB", clientVersion, hl: "en", gl: "US" },
+        },
+        ...body,
+      }),
     },
-    body: JSON.stringify({
-      context: { client: { clientName: "WEB", clientVersion, hl: "en", gl: "US" } },
-      ...body,
-    }),
-  });
+  );
 }
 
-export async function getLiveChat({ apiKey, clientVersion, token, replay = false, playerOffsetMs = 0, fetchFn = fetch }) {
+export async function getLiveChat({
+  apiKey,
+  clientVersion,
+  token,
+  replay = false,
+  playerOffsetMs = 0,
+  fetchFn = fetch,
+}) {
   // The live-chat endpoints live under v1/live_chat/, not v1/ directly.
-  const endpoint = replay ? "live_chat/get_live_chat_replay" : "live_chat/get_live_chat";
+  const endpoint = replay
+    ? "live_chat/get_live_chat_replay"
+    : "live_chat/get_live_chat";
   const body = { continuation: token };
   if (replay) body.playerOffsetMs = String(playerOffsetMs);
   const response = await post(endpoint, apiKey, clientVersion, body, fetchFn);
@@ -192,8 +260,19 @@ export async function getLiveChat({ apiKey, clientVersion, token, replay = false
   return response.json();
 }
 
-export async function getCommentsPage({ apiKey, clientVersion, token, fetchFn = fetch }) {
-  const response = await post("next", apiKey, clientVersion, { continuation: token }, fetchFn);
+export async function getCommentsPage({
+  apiKey,
+  clientVersion,
+  token,
+  fetchFn = fetch,
+}) {
+  const response = await post(
+    "next",
+    apiKey,
+    clientVersion,
+    { continuation: token },
+    fetchFn,
+  );
   if (!response.ok) throw new Error(`YouTube returned HTTP ${response.status}`);
   return response.json();
 }
@@ -202,7 +281,8 @@ export function parseLiveChatResponse(data, streamStartMs = null) {
   const cont = data?.continuationContents?.liveChatContinuation || {};
   return {
     messages: parseChatActions(cont.actions, streamStartMs),
-    nextToken: liveChatNextToken(cont) || liveChatNextToken(data?.continuationContents),
+    nextToken:
+      liveChatNextToken(cont) || liveChatNextToken(data?.continuationContents),
     timeoutMs: findTimeoutMs(data),
   };
 }
@@ -214,10 +294,15 @@ function liveChatNextToken(cont) {
     if (!entry || typeof entry !== "object") continue;
     const direct = tokenFromNode(entry);
     if (direct) return direct;
-    if (typeof entry.continuation === "string" && entry.continuation) return entry.continuation;
+    if (typeof entry.continuation === "string" && entry.continuation)
+      return entry.continuation;
     for (const value of Object.values(entry)) {
-      if (value && typeof value === "object"
-        && typeof value.continuation === "string" && value.continuation) {
+      if (
+        value &&
+        typeof value === "object" &&
+        typeof value.continuation === "string" &&
+        value.continuation
+      ) {
         return value.continuation;
       }
     }
@@ -226,16 +311,22 @@ function liveChatNextToken(cont) {
 }
 
 function endpointItems(endpoint) {
-  return endpoint?.reloadContinuationItemsCommand?.continuationItems
-    || endpoint?.appendContinuationItemsAction?.continuationItems
-    || null;
+  return (
+    endpoint?.reloadContinuationItemsCommand?.continuationItems ||
+    endpoint?.appendContinuationItemsAction?.continuationItems ||
+    null
+  );
 }
 
 function commentItems(data) {
   const arrays = [];
-  const add = (value) => { if (Array.isArray(value) && value.length) arrays.push(value); };
-  for (const endpoint of data?.onResponseReceivedEndpoints || []) add(endpointItems(endpoint));
-  for (const endpoint of data?.onResponseReceivedActions || []) add(endpointItems(endpoint));
+  const add = (value) => {
+    if (Array.isArray(value) && value.length) arrays.push(value);
+  };
+  for (const endpoint of data?.onResponseReceivedEndpoints || [])
+    add(endpointItems(endpoint));
+  for (const endpoint of data?.onResponseReceivedActions || [])
+    add(endpointItems(endpoint));
   for (const value of Object.values(data?.continuationContents || {})) {
     add(value?.content?.items);
     add(value?.items);
@@ -245,8 +336,15 @@ function commentItems(data) {
     const walk = (node) => {
       if (!node || typeof node !== "object" || seen.has(node)) return;
       seen.add(node);
-      if (Array.isArray(node)
-        && node.some((x) => x?.commentRenderer || x?.commentThreadRenderer || x?.commentsHeaderRenderer)) {
+      if (
+        Array.isArray(node) &&
+        node.some(
+          (x) =>
+            x?.commentRenderer ||
+            x?.commentThreadRenderer ||
+            x?.commentsHeaderRenderer,
+        )
+      ) {
         arrays.push(node);
         return;
       }
@@ -263,6 +361,8 @@ export function parseCommentsResponse(data, parentId = "") {
   const parsed = parseCommentItemsWithEntities(items, entities, parentId);
   return {
     ...parsed,
-    renderers: items.filter((item) => item?.commentRenderer).map((item) => item.commentRenderer),
+    renderers: items
+      .filter((item) => item?.commentRenderer)
+      .map((item) => item.commentRenderer),
   };
 }

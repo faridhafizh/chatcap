@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "chatcap"
 version = "0.3.0"
 description = "Capture YouTube live chat and comments"
+readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "python-dateutil",
@@ -20,9 +21,40 @@ chatcap = "chatcap.cli:main"
 
 [project.optional-dependencies]
 test = ["pytest", "pytest-mock"]
+dev = [
+    "black>=24.0",
+    "ruff>=0.6",
+    "pytest>=8.0",
+    "pytest-mock>=3.12",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
-[tool.setuptools]
-packages = ["chatcap"]
+[tool.setuptools.packages.find]
+include = ["chatcap*"]
+
+# ---------------------------------------------------------------------------
+# Formatting & linting — single source of truth for Python tooling.
+# Run: pip install -e ".[dev]" && ruff check . && ruff format --check .
+# ---------------------------------------------------------------------------
+[tool.black]
+line-length = 88
+target-version = ["py310"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+exclude = [".venv", "build", "dist", "*.egg-info"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"] # handled by the formatter
+
+[tool.ruff.lint.isort]
+known-first-party = ["chatcap"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"

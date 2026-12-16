@@ -13,6 +13,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Footer, Header, RichLog, Static
 
+from .batch_messages import BatchError, BatchMessage, BatchURLStatus
 from .utils import PLAIN_TYPES, user_color
 
 
@@ -106,6 +107,7 @@ class BatchApp(App):
                 yield Static("Streams", id="urls-title")
                 for url in self.urls:
                     from .downloader import _Downloader
+
                     dl = _Downloader()
                     vid = dl.extract_video_id(url) or url
                     yield Static(
@@ -115,7 +117,11 @@ class BatchApp(App):
                     )
             with Vertical():
                 yield Static(
-                    "Starting batch capture…" if not self.comment_mode else "Starting batch comment scrape…",
+                    (
+                        "Starting batch capture…"
+                        if not self.comment_mode
+                        else "Starting batch comment scrape…"
+                    ),
                     id="status",
                 )
                 yield RichLog(
@@ -129,7 +135,11 @@ class BatchApp(App):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.title = "Chatcap · Batch Comments" if self.comment_mode else "Chatcap · Batch Live Chat"
+        self.title = (
+            "Chatcap · Batch Comments"
+            if self.comment_mode
+            else "Chatcap · Batch Live Chat"
+        )
         self.sub_title = f"{self._total} URLs → {self.output_file}"
         self._start_workers()
 
@@ -146,10 +156,9 @@ class BatchApp(App):
     def _monitor_workers(self) -> None:
         """Monitor worker completion."""
         for future in self._futures:
-            try:
+            # Errors are already reported by the worker itself.
+            with contextlib.suppress(Exception):
                 future.result()
-            except Exception:
-                pass  # Errors are handled in worker
             self._completed += 1
             self.call_from_thread(self._check_completion)
 
@@ -165,10 +174,14 @@ class BatchApp(App):
             self._executor.shutdown(wait=False)
         error_count = len(self.processor._errors)
         if error_count:
-            self._set_status(f"⚠ Done with {error_count} error(s). {self.processor._count} messages saved → {self.output_file}")
+            self._set_status(
+                f"⚠ Done with {error_count} error(s). {self.processor._count} messages saved → {self.output_file}"
+            )
         else:
             what = "comments" if self.comment_mode else "messages"
-            self._set_status(f"✅ Done. {self.processor._count} {what} saved → {self.output_file}")
+            self._set_status(
+                f"✅ Done. {self.processor._count} {what} saved → {self.output_file}"
+            )
 
     def on_batch_message(self, event: BatchMessage) -> None:
         self._add_message(event.msg)
@@ -181,13 +194,16 @@ class BatchApp(App):
 
     def _update_url_status(self, url: str, status: str) -> None:
         from .downloader import _Downloader
+
         dl = _Downloader()
         vid = dl.extract_video_id(url) or url
         widget = self.query_one(f"#url-{vid}", Static)
         classes = status.split(":")[0]  # "running", "ended", "error", "pending"
         widget.classes = f"url-item {classes}"
         count = self.processor._url_status[url].get("count", 0)
-        widget.update(f"{vid} [{classes}]\n[dim]{url}[/dim]\n[count]{count} messages[/count]")
+        widget.update(
+            f"{vid} [{classes}]\n[dim]{url}[/dim]\n[count]{count} messages[/count]"
+        )
         self._set_status(self._live_status())
 
     def _live_status(self) -> str:
@@ -200,6 +216,7 @@ class BatchApp(App):
         mtype = (msg.get("message_type") or "text").lower()
         source_url = msg.get("_source_url", "")
         from .downloader import _Downloader
+
         dl = _Downloader()
         source_vid = dl.extract_video_id(source_url) or source_url[:20]
 
@@ -252,7 +269,9 @@ class BatchApp(App):
     def _show_error(self, message: str) -> None:
         self._set_status(f"❌ Error: {message}")
         self.notify(escape(message), title="Error", severity="error", timeout=10)
-        self.query_one("#log", RichLog).write(Text(f"ERROR: {message}", style="bold red"))
+        self.query_one("#log", RichLog).write(
+            Text(f"ERROR: {message}", style="bold red")
+        )
 
     async def action_quit(self) -> None:
         self.processor._stop.set()

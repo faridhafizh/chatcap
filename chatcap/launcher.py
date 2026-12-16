@@ -111,10 +111,14 @@ class LauncherApp(App[dict[str, Any] | None]):
             yield Label("Output JSON file (optional)", classes="field-label")
             yield Input(placeholder="my_live_chat.json", id="output-file")
 
-            yield Label("Keyword filter (optional, comma-separated)", classes="field-label")
+            yield Label(
+                "Keyword filter (optional, comma-separated)", classes="field-label"
+            )
             yield Input(placeholder="e.g. giveaway, question", id="keywords")
 
-            yield Label("User filter (optional, comma-separated)", classes="field-label")
+            yield Label(
+                "User filter (optional, comma-separated)", classes="field-label"
+            )
             yield Input(placeholder="e.g. @creator, moderator", id="users")
 
             yield Checkbox("Append to existing output file", id="append")
@@ -135,7 +139,9 @@ class LauncherApp(App[dict[str, Any] | None]):
             return
         output_input = self.query_one("#output-file", Input)
         comment_mode = event.pressed.id == "mode-comments"
-        output_input.placeholder = "my_comments.json" if comment_mode else "my_live_chat.json"
+        output_input.placeholder = (
+            "my_comments.json" if comment_mode else "my_live_chat.json"
+        )
 
     def on_input_submitted(self, _event: Input.Submitted) -> None:
         self._submit()

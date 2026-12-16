@@ -9,21 +9,28 @@ import { CaptureEngine } from "../src/background/capture.js";
 const url = process.argv[2];
 const mode = process.argv[3] === "live" ? "live" : "comment";
 const seconds = Number(process.argv[4] || 8);
-if (!url) throw new Error("usage: node tools/engine-smoke.mjs <youtube-url> [comment|live] [seconds]");
+if (!url)
+  throw new Error(
+    "usage: node tools/engine-smoke.mjs <youtube-url> [comment|live] [seconds]",
+  );
 
 const saved = [];
 const storage = {
   createSession: async (meta) => ({ id: "smoke-session", ...meta }),
   updateSession: async () => {},
-  appendMessages: async (_id, batch) => { saved.push(...batch); },
+  appendMessages: async (_id, batch) => {
+    saved.push(...batch);
+  },
 };
 
 let statusText = "";
 const port = {
   postMessage(message) {
     if (message?.type === "status") statusText = message.text;
-    if (message?.type === "error") console.error("engine error:", message.message);
-    if (message?.type === "ended") console.log("ended:", message.reason, "count:", message.count);
+    if (message?.type === "error")
+      console.error("engine error:", message.message);
+    if (message?.type === "ended")
+      console.log("ended:", message.reason, "count:", message.count);
   },
 };
 
@@ -34,6 +41,8 @@ await run;
 
 console.log(`\n[mode=${mode}] saved messages:`, saved.length);
 for (const message of saved.slice(0, 5)) {
-  console.log(` - ${message.user_display_name || message.author} | ${message.timestamp || message.datetime || "?"} | ${String(message.comment).slice(0, 70)}`);
+  console.log(
+    ` - ${message.user_display_name || message.author} | ${message.timestamp || message.datetime || "?"} | ${String(message.comment).slice(0, 70)}`,
+  );
 }
 if (!saved.length) console.log("last status:", statusText);

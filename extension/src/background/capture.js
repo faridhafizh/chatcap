@@ -2,8 +2,14 @@
 // continues even when the side panel is closed. No Python involved.
 
 import {
-  validateUrl, extractVideoId, fetchWatchPage, getLiveChat, getCommentsPage,
-  parseLiveChatResponse, parseCommentsResponse, findChatContinuation,
+  validateUrl,
+  extractVideoId,
+  fetchWatchPage,
+  getLiveChat,
+  getCommentsPage,
+  parseLiveChatResponse,
+  parseCommentsResponse,
+  findChatContinuation,
   findCommentContinuation,
 } from "../core/innertube.js";
 import * as defaultStorage from "../storage/db.js";
@@ -27,8 +33,11 @@ export class CaptureEngine {
   }
 
   emit(message) {
-    try { this.port?.postMessage(message); }
-    catch { /* panel or service worker is not listening right now */ }
+    try {
+      this.port?.postMessage(message);
+    } catch {
+      /* panel or service worker is not listening right now */
+    }
   }
 
   wait(ms) {
@@ -79,9 +88,11 @@ export class CaptureEngine {
 
   async start() {
     try {
-      if (!validateUrl(this.config.url)) throw new Error("Only YouTube URLs are supported");
+      if (!validateUrl(this.config.url))
+        throw new Error("Only YouTube URLs are supported");
       this.videoId = extractVideoId(this.config.url);
-      if (!this.videoId) throw new Error("Could not find a video id in the URL");
+      if (!this.videoId)
+        throw new Error("Could not find a video id in the URL");
 
       this.session = await this.storage.createSession({
         url: this.config.url,
@@ -95,11 +106,15 @@ export class CaptureEngine {
       });
       this.emit({
         type: "status",
-        text: this.config.mode === "comment" ? "Scraping comments…" : "Connecting to live chat…",
+        text:
+          this.config.mode === "comment"
+            ? "Scraping comments…"
+            : "Connecting to live chat…",
       });
 
       const page = await fetchWatchPage(this.videoId, this.fetchFn);
-      if (!page.apiKey) throw new Error("Could not extract the YouTube API key");
+      if (!page.apiKey)
+        throw new Error("Could not extract the YouTube API key");
       if (this.config.mode === "comment") await this.captureComments(page);
       else await this.captureChat(page);
     } catch (error) {
@@ -108,51 +123,89 @@ export class CaptureEngine {
         this.reason = `Error: ${error?.message || error}`;
       }
     } finally {
-      try { await this.flush(true); }
-      catch (error) { this.emit({ type: "error", message: `Save failed: ${error.message}` }); }
+      try {
+        await this.flush(true);
+      } catch (error) {
+        this.emit({ type: "error", message: `Save failed: ${error.message}` });
+      }
       if (this.session) {
         let backupPending = false;
-        if (this.config.autoBackup && this.storage.getMessages && this.config.backup) {
-          try { await this.config.backup(await this.storage.getMessages(this.session.id), this.session); }
-          catch { backupPending = true; }
+        if (
+          this.config.autoBackup &&
+          this.storage.getMessages &&
+          this.config.backup
+        ) {
+          try {
+            await this.config.backup(
+              await this.storage.getMessages(this.session.id),
+              this.session,
+            );
+          } catch {
+            backupPending = true;
+          }
         }
-        await this.storage.updateSession(this.session.id, {
-          count: this.count,
-          status: this.reason.startsWith("Error") ? "error" : "done",
-          finishedAt: new Date().toISOString(),
-          backupPending,
-        }).catch(() => {});
+        await this.storage
+          .updateSession(this.session.id, {
+            count: this.count,
+            status: this.reason.startsWith("Error") ? "error" : "done",
+            finishedAt: new Date().toISOString(),
+            backupPending,
+          })
+          .catch(() => {});
       }
-      this.emit({ type: "ended", reason: this.reason || (this.stopped ? "Stopped by user." : "Done."), count: this.count });
-      this.emit({ type: "saved", sessionId: this.session?.id || "", count: this.count });
+      this.emit({
+        type: "ended",
+        reason: this.reason || (this.stopped ? "Stopped by user." : "Done."),
+        count: this.count,
+      });
+      this.emit({
+        type: "saved",
+        sessionId: this.session?.id || "",
+        count: this.count,
+      });
     }
   }
 
   async captureChat(page) {
     let token = findChatContinuation(page.initialData);
-    if (!token) throw new Error("No live-chat continuation found — try Comments mode");
+    if (!token)
+      throw new Error("No live-chat continuation found — try Comments mode");
     let isLive = page.isLive;
     const args = { apiKey: page.apiKey, clientVersion: page.clientVersion };
 
     let data;
     try {
-      data = await getLiveChat({ ...args, token, replay: !isLive, fetchFn: this.fetchFn });
+      data = await getLiveChat({
+        ...args,
+        token,
+        replay: !isLive,
+        fetchFn: this.fetchFn,
+      });
     } catch (error) {
       if (error.status !== 400) throw error;
       isLive = !isLive; // mirror the CLI's live/replay fallback
-      data = await getLiveChat({ ...args, token, replay: !isLive, fetchFn: this.fetchFn });
+      data = await getLiveChat({
+        ...args,
+        token,
+        replay: !isLive,
+        fetchFn: this.fetchFn,
+      });
     }
 
     let idlePolls = 0;
     const seenTokens = new Set();
     while (!this.stopped) {
       const { messages, nextToken, timeoutMs } = parseLiveChatResponse(
-        data, isLive ? page.streamStartMs : null,
+        data,
+        isLive ? page.streamStartMs : null,
       );
       for (const message of messages) this.accept(message);
 
       if (!nextToken) {
-        if (!isLive) { this.reason = "End of replay."; break; }
+        if (!isLive) {
+          this.reason = "End of replay.";
+          break;
+        }
         idlePolls++;
         if (idlePolls >= 5) {
           try {
@@ -160,13 +213,20 @@ export class CaptureEngine {
             const refresh = findChatContinuation(fresh.initialData);
             if (refresh) token = refresh;
             idlePolls = 0;
-          } catch { /* keep polling the old token */ }
+          } catch {
+            /* keep polling the old token */
+          }
         }
         if (!(await this.wait(5000))) break;
         try {
           const fresh = await fetchWatchPage(this.videoId, this.fetchFn);
           token = findChatContinuation(fresh.initialData) || token;
-          data = await getLiveChat({ ...args, token, replay: !isLive, fetchFn: this.fetchFn });
+          data = await getLiveChat({
+            ...args,
+            token,
+            replay: !isLive,
+            fetchFn: this.fetchFn,
+          });
         } catch (error) {
           this.emit({ type: "status", text: `Retrying: ${error.message}` });
           if (!(await this.wait(10000))) break;
@@ -177,16 +237,29 @@ export class CaptureEngine {
 
       token = nextToken;
       idlePolls = 0;
-      if (!isLive && seenTokens.has(token)) { this.reason = "End of replay."; break; }
+      if (!isLive && seenTokens.has(token)) {
+        this.reason = "End of replay.";
+        break;
+      }
       seenTokens.add(token);
 
-      const delay = isLive ? Math.min(5000, Math.max(1000, timeoutMs || 1000)) : 80;
+      const delay = isLive
+        ? Math.min(5000, Math.max(1000, timeoutMs || 1000))
+        : 80;
       if (!(await this.wait(delay))) break;
       try {
-        data = await getLiveChat({ ...args, token, replay: !isLive, fetchFn: this.fetchFn });
+        data = await getLiveChat({
+          ...args,
+          token,
+          replay: !isLive,
+          fetchFn: this.fetchFn,
+        });
       } catch (error) {
         if (!isLive) throw error;
-        this.emit({ type: "status", text: `Retrying after error: ${error.message}` });
+        this.emit({
+          type: "status",
+          text: `Retrying after error: ${error.message}`,
+        });
         if (!(await this.wait(10000))) break;
         data = {};
       }
@@ -204,7 +277,11 @@ export class CaptureEngine {
     while (!this.stopped && token) {
       if (seenTokens.has(token)) break;
       seenTokens.add(token);
-      let data = await getCommentsPage({ ...args, token, fetchFn: this.fetchFn });
+      let data = await getCommentsPage({
+        ...args,
+        token,
+        fetchFn: this.fetchFn,
+      });
 
       // The watch page starts on the "Top" sort, which only returns featured
       // comments and no pagination. Switch to "Newest" once so we get the
@@ -215,7 +292,11 @@ export class CaptureEngine {
         if (sortToken && sortToken !== token && !seenTokens.has(sortToken)) {
           token = sortToken;
           seenTokens.add(sortToken);
-          data = await getCommentsPage({ ...args, token, fetchFn: this.fetchFn });
+          data = await getCommentsPage({
+            ...args,
+            token,
+            fetchFn: this.fetchFn,
+          });
         }
       }
 
@@ -228,18 +309,31 @@ export class CaptureEngine {
       for (const reply of replies) {
         let replyToken = reply.token;
         let replyPages = 0;
-        while (!this.stopped && replyToken && !seenTokens.has(replyToken) && replyPages < 100) {
+        while (
+          !this.stopped &&
+          replyToken &&
+          !seenTokens.has(replyToken) &&
+          replyPages < 100
+        ) {
           seenTokens.add(replyToken);
           replyPages++;
           try {
             const replyPage = await getCommentsPage({
-              ...args, token: replyToken, fetchFn: this.fetchFn,
+              ...args,
+              token: replyToken,
+              fetchFn: this.fetchFn,
             });
-            const replyResult = parseCommentsResponse(replyPage, reply.parentId);
+            const replyResult = parseCommentsResponse(
+              replyPage,
+              reply.parentId,
+            );
             for (const message of replyResult.comments) this.accept(message);
             replyToken = replyResult.nextToken;
           } catch (error) {
-            this.emit({ type: "status", text: `Could not load replies: ${error.message}` });
+            this.emit({
+              type: "status",
+              text: `Could not load replies: ${error.message}`,
+            });
             break;
           }
         }

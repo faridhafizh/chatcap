@@ -89,7 +89,7 @@ class ChatcapApp(App):
 
         if append:
             try:
-                with open(self.output_file, "r", encoding="utf-8") as f:
+                with open(self.output_file, encoding="utf-8") as f:
                     data = json.load(f)
                 if isinstance(data, list):
                     self.saved = list(data)
@@ -120,7 +120,9 @@ class ChatcapApp(App):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.title = "Chatcap · Comments" if self.comment_mode else "Chatcap · Live Chat"
+        self.title = (
+            "Chatcap · Comments" if self.comment_mode else "Chatcap · Live Chat"
+        )
         self.sub_title = self.video_url
         self._thread = threading.Thread(
             target=self._worker, name="yt_worker", daemon=True
@@ -191,7 +193,9 @@ class ChatcapApp(App):
             extra = f" {event.text}" if event.text else ""
             what = "Done." if self.comment_mode else "Stream ended."
             unit = "comments" if self.comment_mode else "messages"
-            self._set_status(f"✅ {what}{extra} {self.count} {unit} saved → {self.output_file}")
+            self._set_status(
+                f"✅ {what}{extra} {self.count} {unit} saved → {self.output_file}"
+            )
         elif event.kind == "error":
             self._ended = True
             self._show_error(event.text)
@@ -251,7 +255,9 @@ class ChatcapApp(App):
     def _show_error(self, message: str) -> None:
         self._set_status(f"❌ Error: {message}")
         self.notify(escape(message), title="Error", severity="error", timeout=10)
-        self.query_one("#log", RichLog).write(Text(f"ERROR: {message}", style="bold red"))
+        self.query_one("#log", RichLog).write(
+            Text(f"ERROR: {message}", style="bold red")
+        )
 
     async def action_quit(self) -> None:
         self._stop.set()

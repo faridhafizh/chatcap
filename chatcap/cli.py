@@ -1,6 +1,6 @@
 """Command-line entry point for Chatcap.
 
-Run with ``python -m chatcap URL`` or ``python index.py URL``.
+Run with ``python -m chatcap URL`` or ``python main.py URL``.
 Install dependencies with ``pip install -e .``.
 
 Subcommand:
@@ -27,6 +27,7 @@ def _read_batch_file(path: str) -> list[str]:
 def _deduplicate_urls(urls: list[str]) -> list[str]:
     """Remove duplicate video IDs while preserving order."""
     from .downloader import _Downloader
+
     dl = _Downloader()
     seen: set[str] = set()
     result = []
@@ -42,30 +43,41 @@ def main() -> None:
     # ``chatcap analyze <file>`` — offline analytics, no capture needed.
     if len(sys.argv) > 1 and sys.argv[1] == "analyze":
         from .analytics import analyze_main
+
         raise SystemExit(analyze_main(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "export":
-        export_parser = argparse.ArgumentParser(description="Export a saved Chatcap JSON array.")
+        export_parser = argparse.ArgumentParser(
+            description="Export a saved Chatcap JSON array."
+        )
         export_parser.add_argument("file")
-        export_parser.add_argument("--format", choices=("json", "csv", "md", "html"), required=True)
+        export_parser.add_argument(
+            "--format", choices=("json", "csv", "md", "html"), required=True
+        )
         export_parser.add_argument("-o", "--output")
         export_parser.add_argument("--anonymize", action="store_true")
         export_args = export_parser.parse_args(sys.argv[2:])
         import json
         from pathlib import Path
+
         from .exporters import anonymize_messages, export_messages
+
         messages = json.loads(Path(export_args.file).read_text(encoding="utf-8"))
         if not isinstance(messages, list):
             export_parser.error("input must be a JSON array")
         if export_args.anonymize:
             messages = anonymize_messages(messages)
-        output = export_args.output or str(Path(export_args.file).with_suffix(f".{export_args.format}"))
+        output = export_args.output or str(
+            Path(export_args.file).with_suffix(f".{export_args.format}")
+        )
         export_messages(messages, output, export_args.format)
         print(output)
         return
 
     from .app import ChatcapApp
+
     if len(sys.argv) == 1:
         from .launcher import run_launcher
+
         config = run_launcher()
         if config is None:
             return
@@ -81,26 +93,30 @@ def main() -> None:
         help="YouTube video URL(s) (e.g. https://www.youtube.com/watch?v=VIDEO_ID)",
     )
     parser.add_argument(
-        "--batch", "-b",
+        "--batch",
+        "-b",
         dest="batch_file",
         default=None,
         help="File containing URLs (one per line). Lines starting with # are ignored.",
     )
     parser.add_argument(
-        "--comment", "--comments",
+        "--comment",
+        "--comments",
         dest="comment",
         action="store_true",
         help="Scrape ALL regular comments (including replies) of the video or of an "
-             "ended live stream, instead of streaming the live chat.",
+        "ended live stream, instead of streaming the live chat.",
     )
     parser.add_argument(
-        "-o", "--output",
+        "-o",
+        "--output",
         default=None,
         help="Output JSON file path (default: my_live_chat.json, "
         "or my_comments.json with --comment)",
     )
     parser.add_argument(
-        "--append", "-a",
+        "--append",
+        "-a",
         dest="append",
         action="store_true",
         help="Append to an existing output file instead of overwriting.",
@@ -120,7 +136,8 @@ def main() -> None:
         help="User filter (repeatable). Case-insensitive substring match on user name or id.",
     )
     parser.add_argument(
-        "--workers", "-w",
+        "--workers",
+        "-w",
         dest="workers",
         type=int,
         default=0,
@@ -134,7 +151,9 @@ def main() -> None:
         urls.extend(_read_batch_file(args.batch_file))
 
     if not urls:
-        parser.error("No URLs provided. Provide URL(s) as arguments or use --batch FILE.")
+        parser.error(
+            "No URLs provided. Provide URL(s) as arguments or use --batch FILE."
+        )
 
     # Deduplicate by video ID
     urls = _deduplicate_urls(urls)
@@ -152,6 +171,7 @@ def main() -> None:
     else:
         # Multiple URLs: use batch processor
         from .batch import BatchProcessor
+
         processor = BatchProcessor(
             urls=urls,
             output_file=args.output,

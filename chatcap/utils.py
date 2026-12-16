@@ -1,9 +1,10 @@
-from typing import Callable
-
 import hashlib
+from collections.abc import Callable
 
 
-def make_filter(keywords: list[str] | None, users: list[str] | None) -> Callable[[dict], bool]:
+def make_filter(
+    keywords: list[str] | None, users: list[str] | None
+) -> Callable[[dict], bool]:
     keywords = [k.lower() for k in (keywords or []) if k]
     users = [u.lower() for u in (users or []) if u]
 
@@ -15,17 +16,24 @@ def make_filter(keywords: list[str] | None, users: list[str] | None) -> Callable
         uid = (msg.get("user_id") or "").lower()
         if keywords and any(k in comment for k in keywords):
             return True
-        if users and any(u in name or u in uid for u in users):
-            return True
-        return False
+        return bool(users and any(u in name or u in uid for u in users))
 
     return predicate
 
 
 PALETTE = [
-    "bright_cyan", "bright_magenta", "bright_green", "bright_yellow",
-    "bright_blue", "bright_red", "cyan", "magenta", "green", "yellow",
-    "blue", "red",
+    "bright_cyan",
+    "bright_magenta",
+    "bright_green",
+    "bright_yellow",
+    "bright_blue",
+    "bright_red",
+    "cyan",
+    "magenta",
+    "green",
+    "yellow",
+    "blue",
+    "red",
 ]
 PLAIN_TYPES = {"text", "comment", "chat", "textmessage"}
 

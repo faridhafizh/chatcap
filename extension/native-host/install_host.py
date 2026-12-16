@@ -7,6 +7,7 @@ Usage:
 The extension ID is the 32-letter id shown on chrome://extensions (and
 edge://extensions) after loading the unpacked ``extension/`` folder.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -24,7 +25,9 @@ REPO_ROOT = HOST_DIR.parent.parent
 ID_RE = re.compile(r"^[a-p]{32}$")
 
 
-def build_manifest(extension_id: str, python_exe: str | Path, host_script: str | Path = HOST_SCRIPT) -> dict:
+def build_manifest(
+    extension_id: str, python_exe: str | Path, host_script: str | Path = HOST_SCRIPT
+) -> dict:
     """Build the native messaging manifest (exact origin, no wildcards)."""
     if not ID_RE.fullmatch(extension_id):
         raise ValueError("extension id must be 32 lowercase letters a-p")
@@ -51,8 +54,10 @@ def browser_host_dirs() -> list[Path]:
     """Per-browser NativeMessagingHosts folders on macOS/Linux (Windows uses registry)."""
     home = Path.home()
     if sys.platform == "darwin":
-        roots = [home / "Library/Application Support/Google/Chrome",
-                 home / "Library/Application Support/Microsoft Edge"]
+        roots = [
+            home / "Library/Application Support/Google/Chrome",
+            home / "Library/Application Support/Microsoft Edge",
+        ]
     else:
         roots = [home / ".config/google-chrome", home / ".config/microsoft-edge"]
     return [root / "NativeMessagingHosts" for root in roots]
@@ -77,13 +82,17 @@ def _write_json(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-def install(extension_id: str, python: str | None = None, skip_deps: bool = False) -> Path:
+def install(
+    extension_id: str, python: str | None = None, skip_deps: bool = False
+) -> Path:
     python = Path(python).expanduser().resolve() if python else Path(sys.executable)
     if not python.exists():
         raise FileNotFoundError(f"Python executable not found: {python}")
 
     if not skip_deps:
-        print(f"Installing chatcap from {REPO_ROOT} (this needs internet the first time)…")
+        print(
+            f"Installing chatcap from {REPO_ROOT} (this needs internet the first time)…"
+        )
         _install_deps(Path(sys.executable))
 
     payload = build_manifest(extension_id, _host_python(python))
@@ -108,7 +117,9 @@ def install(extension_id: str, python: str | None = None, skip_deps: bool = Fals
 
     print(f"\nChatcap host installed for chrome-extension://{extension_id}/")
     print(f"Manifest: {target}")
-    print("Reload the extension in chrome://extensions / edge://extensions and open a YouTube tab.")
+    print(
+        "Reload the extension in chrome://extensions / edge://extensions and open a YouTube tab."
+    )
     return target
 
 
@@ -121,7 +132,9 @@ def uninstall() -> None:
             r"Software\Microsoft\Edge\NativeMessagingHosts",
         ):
             try:
-                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_WRITE) as key:
+                with winreg.OpenKey(
+                    winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_WRITE
+                ) as key:
                     winreg.DeleteValue(key, HOST)
             except FileNotFoundError:
                 pass
@@ -139,11 +152,17 @@ def uninstall() -> None:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Install/remove the Chatcap native messaging host")
+    parser = argparse.ArgumentParser(
+        description="Install/remove the Chatcap native messaging host"
+    )
     parser.add_argument("extension_id", nargs="?", help="32-letter extension id")
     parser.add_argument("--python", help="Python interpreter to launch the host with")
-    parser.add_argument("--skip-deps", action="store_true", help="Do not run pip install -e .")
-    parser.add_argument("--uninstall", action="store_true", help="Remove host registration")
+    parser.add_argument(
+        "--skip-deps", action="store_true", help="Do not run pip install -e ."
+    )
+    parser.add_argument(
+        "--uninstall", action="store_true", help="Remove host registration"
+    )
     args = parser.parse_args(argv)
 
     try:

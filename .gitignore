@@ -1,9 +1,28 @@
+# Python
 .venv/
 __pycache__/
 *.py[cod]
-.env
+*.egg-info/
 build/
 dist/
-*.egg-info/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment / secrets
+.env
+
+# Node / extension tooling
+node_modules/
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Generated output (defaults from the CLI)
 my_live_chat.json
+my_comments.json
 sites.txt

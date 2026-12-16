@@ -8,6 +8,7 @@ All scraping/analysis work is delegated to the existing ``chatcap`` package,
 so the browser extension and the CLI share the same parsers, filters and
 message schema (the files in ``Example/`` stay valid for both).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -25,14 +26,14 @@ for _entry in (str(_HOST_DIR), str(_REPO_ROOT)):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
 
+from legacy_exporters import write_csv, write_html  # noqa: E402
+
 from chatcap.analytics import analyze_messages, write_markdown  # noqa: E402
 from chatcap.comments import CommentScraper  # noqa: E402
 from chatcap.storage import save_json_atomic  # noqa: E402
 from chatcap.streaming import ChatStreamer  # noqa: E402
 from chatcap.utils import make_filter  # noqa: E402
 from chatcap.worker_control import _Stop  # noqa: E402
-
-from exporters import write_csv, write_html  # noqa: E402
 
 HOST_NAME = "com.chatcap.host"
 MAX_MESSAGE_SIZE = 4 * 1024 * 1024  # 4 MB guard against malformed frames
@@ -42,6 +43,7 @@ _WRITE_LOCK = threading.Lock()
 # ---------------------------------------------------------------------------
 # Native messaging wire protocol
 # ---------------------------------------------------------------------------
+
 
 def read_message(stream=None):
     """Read one framed JSON object. Return None on clean EOF (host should exit)."""
@@ -80,15 +82,12 @@ def write_message(obj: dict, stream=None) -> None:
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def validate_url(url: str) -> str:
     """Only accept YouTube URLs — the host never fetches arbitrary sites."""
     parsed = urlparse(url or "")
     host = parsed.netloc.lower().split(":")[0]
-    valid = (
-        host == "youtu.be"
-        or host == "youtube.com"
-        or host.endswith(".youtube.com")
-    )
+    valid = host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")
     if parsed.scheme not in ("http", "https") or not valid:
         raise ValueError("Only YouTube URLs are supported")
     return url
@@ -119,11 +118,16 @@ def resolve_output_dir(value: str | None) -> Path:
 # Capture session — mirrors ChatcapApp._handle / _worker from app.py
 # ---------------------------------------------------------------------------
 
+
 class Session:
     def __init__(self, config: dict, emit=None) -> None:
         self.url = validate_url(config.get("url"))
-        self.mode = "comment" if config.get("mode") in ("comment", "comments") else "live"
-        self.path = resolve_output_dir(config.get("output_dir")) / safe_filename(config.get("output"))
+        self.mode = (
+            "comment" if config.get("mode") in ("comment", "comments") else "live"
+        )
+        self.path = resolve_output_dir(config.get("output_dir")) / safe_filename(
+            config.get("output")
+        )
         self._filter = make_filter(config.get("keywords"), config.get("users"))
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -170,10 +174,16 @@ class Session:
 
     def run(self) -> None:
         """Run the capture until stop/completion; always do a final save."""
-        self._emit({
-            "type": "status",
-            "text": "Scraping comments…" if self.mode == "comment" else "Connecting to live chat…",
-        })
+        self._emit(
+            {
+                "type": "status",
+                "text": (
+                    "Scraping comments…"
+                    if self.mode == "comment"
+                    else "Connecting to live chat…"
+                ),
+            }
+        )
         try:
             if self.mode == "comment":
                 scraper = CommentScraper(self.url, self._stop)
@@ -229,10 +239,13 @@ class Session:
 # Main loop
 # ---------------------------------------------------------------------------
 
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Chatcap native messaging host")
-    parser.add_argument("origin", nargs="?", default="", help="Chrome extension origin (ignored)")
-    args = parser.parse_args(argv)
+    parser.add_argument(
+        "origin", nargs="?", default="", help="Chrome extension origin (ignored)"
+    )
+    _args = parser.parse_args(argv)
 
     session: Session | None = None
     thread: threading.Thread | None = None
@@ -252,10 +265,14 @@ def main(argv=None) -> int:
                 write_message({"type": "pong"})
             elif kind == "start":
                 if thread is not None and thread.is_alive():
-                    write_message({"type": "error", "message": "A capture is already running."})
+                    write_message(
+                        {"type": "error", "message": "A capture is already running."}
+                    )
                     continue
                 session = Session(message)
-                thread = threading.Thread(target=session.run, name="chatcap-capture", daemon=True)
+                thread = threading.Thread(
+                    target=session.run, name="chatcap-capture", daemon=True
+                )
                 thread.start()
             elif kind == "stop":
                 if session is None:
@@ -264,14 +281,23 @@ def main(argv=None) -> int:
                     session.stopped.set()
             elif kind == "export":
                 if session is None:
-                    write_message({"type": "error", "message": "Start a capture before exporting."})
+                    write_message(
+                        {
+                            "type": "error",
+                            "message": "Start a capture before exporting.",
+                        }
+                    )
                 else:
                     try:
                         session.export(str(message.get("format") or "json"))
                     except Exception as e:  # noqa: BLE001
-                        write_message({"type": "error", "message": f"Export failed: {e}"})
+                        write_message(
+                            {"type": "error", "message": f"Export failed: {e}"}
+                        )
             else:
-                write_message({"type": "error", "message": f"Unknown command: {kind!r}"})
+                write_message(
+                    {"type": "error", "message": f"Unknown command: {kind!r}"}
+                )
         except Exception as e:  # noqa: BLE001
             write_message({"type": "error", "message": f"{type(e).__name__}: {e}"})
 

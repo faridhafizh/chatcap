@@ -5,13 +5,41 @@ import assert from "node:assert/strict";
 
 import { CaptureEngine } from "../src/background/capture.js";
 
-const htmlResponse = (html) => ({ ok: true, status: 200, text: async () => html });
-const jsonResponse = (data) => ({ ok: true, status: 200, json: async () => data });
+const htmlResponse = (html) => ({
+  ok: true,
+  status: 200,
+  text: async () => html,
+});
+const jsonResponse = (data) => ({
+  ok: true,
+  status: 200,
+  json: async () => data,
+});
 
-function watchHtml({ chatToken = "t0", commentToken = "c0", live = true } = {}) {
+function watchHtml({
+  chatToken = "t0",
+  commentToken = "c0",
+  live = true,
+} = {}) {
   const initialData = chatToken
-    ? { contents: { liveChatContinuation: { continuationItemRenderer: { continuationCommand: { token: chatToken } } } } }
-    : { contents: { commentSectionRenderer: { continuationItemRenderer: { continuationCommand: { token: commentToken } } } } };
+    ? {
+        contents: {
+          liveChatContinuation: {
+            continuationItemRenderer: {
+              continuationCommand: { token: chatToken },
+            },
+          },
+        },
+      }
+    : {
+        contents: {
+          commentSectionRenderer: {
+            continuationItemRenderer: {
+              continuationCommand: { token: commentToken },
+            },
+          },
+        },
+      };
   return `
     "INNERTUBE_API_KEY":"AIzaFake","INNERTUBE_CLIENT_VERSION":"2.2026.01.01",
     "isLive":${live ? "true" : "false"},"startTimestamp":"2026-11-19T10:00:00Z",
@@ -31,7 +59,8 @@ function memoryStorage() {
   const sessions = new Map();
   const messages = new Map();
   return {
-    sessions, messages,
+    sessions,
+    messages,
     createSession: async (meta) => {
       const session = { id: "session-1", ...meta };
       sessions.set(session.id, session);
@@ -41,14 +70,17 @@ function memoryStorage() {
       sessions.set(id, { ...sessions.get(id), ...patch });
     },
     appendMessages: async (id, batch, startSeq) => {
-      messages.set(id, [...(messages.get(id) || []), ...batch.map((m, i) => ({ ...m, seq: startSeq + i }))]);
+      messages.set(id, [
+        ...(messages.get(id) || []),
+        ...batch.map((m, i) => ({ ...m, seq: startSeq + i })),
+      ]);
     },
   };
 }
 
 test("live capture retains filtered-view messages, dedupes, stops and flushes", async () => {
   let poll = 0;
-  const fetchFn = async (url, options) => {
+  const fetchFn = async (url, _options) => {
     if (url.includes("/watch?")) return htmlResponse(watchHtml());
     if (url.includes("/youtubei/v1/live_chat/get_live_chat")) {
       poll++;
@@ -56,7 +88,18 @@ test("live capture retains filtered-view messages, dedupes, stops and flushes", 
       return jsonResponse({
         continuationContents: {
           liveChatContinuation: {
-            actions: [{ addChatItemAction: { item: { liveChatTextMessageRenderer: renderer(id, poll === 1 ? "spam" : "hello world") } } }],
+            actions: [
+              {
+                addChatItemAction: {
+                  item: {
+                    liveChatTextMessageRenderer: renderer(
+                      id,
+                      poll === 1 ? "spam" : "hello world",
+                    ),
+                  },
+                },
+              },
+            ],
             continuations: [{ continuationCommand: { token: `t${poll}` } }],
           },
         },
@@ -72,20 +115,29 @@ test("live capture retains filtered-view messages, dedupes, stops and flushes", 
   const port = {
     postMessage(message) {
       events.push(message);
-      if (message.type === "message" && events.filter((m) => m.type === "message").length === 2) {
+      if (
+        message.type === "message" &&
+        events.filter((m) => m.type === "message").length === 2
+      ) {
         engine.stop();
       }
     },
   };
-  engine = new CaptureEngine({
-    url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-    mode: "live",
-    keywords: ["hello"],
-  }, port, { fetchFn, storage });
+  engine = new CaptureEngine(
+    {
+      url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      mode: "live",
+      keywords: ["hello"],
+    },
+    port,
+    { fetchFn, storage },
+  );
 
   await engine.start();
 
-  const delivered = events.filter((e) => e.type === "message").map((e) => e.msg.message_id);
+  const delivered = events
+    .filter((e) => e.type === "message")
+    .map((e) => e.msg.message_id);
   assert.deepEqual(delivered, ["m1", "m2"]); // keyword rules affect the view, never capture
   assert.equal(events.at(-2).type, "ended");
   assert.equal(events.at(-2).count, 2);
@@ -101,22 +153,37 @@ test("modern comment capture uses the Newest sort, entities and reply pages", as
   });
 
   const headerPage = {
-    onResponseReceivedEndpoints: [{
-      reloadContinuationItemsCommand: {
-        continuationItems: [{
-          commentsHeaderRenderer: {
-            sortMenu: {
-              sortFilterSubMenuRenderer: {
-                subMenuItems: [
-                  { title: "Top", selected: true, serviceEndpoint: { continuationCommand: { token: "top-token" } } },
-                  { title: "Newest", serviceEndpoint: { continuationCommand: { token: "newest-token" } } },
-                ],
+    onResponseReceivedEndpoints: [
+      {
+        reloadContinuationItemsCommand: {
+          continuationItems: [
+            {
+              commentsHeaderRenderer: {
+                sortMenu: {
+                  sortFilterSubMenuRenderer: {
+                    subMenuItems: [
+                      {
+                        title: "Top",
+                        selected: true,
+                        serviceEndpoint: {
+                          continuationCommand: { token: "top-token" },
+                        },
+                      },
+                      {
+                        title: "Newest",
+                        serviceEndpoint: {
+                          continuationCommand: { token: "newest-token" },
+                        },
+                      },
+                    ],
+                  },
+                },
               },
             },
-          },
-        }],
+          ],
+        },
       },
-    }],
+    ],
   };
 
   const newestPage = {
@@ -127,26 +194,36 @@ test("modern comment capture uses the Newest sort, entities and reply pages", as
           continuationItems: [
             {
               commentThreadRenderer: {
-                commentViewModel: { commentViewModel: { commentKey: "k1", commentId: "c1" } },
+                commentViewModel: {
+                  commentViewModel: { commentKey: "k1", commentId: "c1" },
+                },
                 replies: {
                   commentRepliesRenderer: {
-                    contents: [{
-                      continuationItemRenderer: {
-                        continuationEndpoint: { continuationCommand: { token: "reply-1" } },
+                    contents: [
+                      {
+                        continuationItemRenderer: {
+                          continuationEndpoint: {
+                            continuationCommand: { token: "reply-1" },
+                          },
+                        },
                       },
-                    }],
+                    ],
                   },
                 },
               },
             },
             {
               commentThreadRenderer: {
-                commentViewModel: { commentViewModel: { commentKey: "k2", commentId: "c2" } },
+                commentViewModel: {
+                  commentViewModel: { commentKey: "k2", commentId: "c2" },
+                },
               },
             },
             {
               continuationItemRenderer: {
-                continuationEndpoint: { continuationCommand: { token: "page-2" } },
+                continuationEndpoint: {
+                  continuationCommand: { token: "page-2" },
+                },
               },
             },
           ],
@@ -156,56 +233,98 @@ test("modern comment capture uses the Newest sort, entities and reply pages", as
     frameworkUpdates: {
       entityBatchUpdate: {
         mutations: [
-          entity("k1", { commentId: "c1", content: { content: "top level" }, publishedTime: "2 hours ago" },
-            { channelId: "UC1", displayName: "@alice", isCreator: true }, { likeCountNotliked: "42" }),
-          entity("k2", { commentId: "c2", content: { content: "second" }, publishedTime: "1 hour ago" },
-            { channelId: "UC2", displayName: "@bob" }, { likeCountA11y: "7 likes" }),
+          entity(
+            "k1",
+            {
+              commentId: "c1",
+              content: { content: "top level" },
+              publishedTime: "2 hours ago",
+            },
+            { channelId: "UC1", displayName: "@alice", isCreator: true },
+            { likeCountNotliked: "42" },
+          ),
+          entity(
+            "k2",
+            {
+              commentId: "c2",
+              content: { content: "second" },
+              publishedTime: "1 hour ago",
+            },
+            { channelId: "UC2", displayName: "@bob" },
+            { likeCountA11y: "7 likes" },
+          ),
         ],
       },
     },
   };
 
   const replyPage = {
-    onResponseReceivedEndpoints: [{
-      appendContinuationItemsAction: {
-        continuationItems: [{
-          commentViewModel: { commentViewModel: { commentKey: "k3", commentId: "r1" } },
-        }],
+    onResponseReceivedEndpoints: [
+      {
+        appendContinuationItemsAction: {
+          continuationItems: [
+            {
+              commentViewModel: {
+                commentViewModel: { commentKey: "k3", commentId: "r1" },
+              },
+            },
+          ],
+        },
       },
-    }],
+    ],
     frameworkUpdates: {
       entityBatchUpdate: {
         mutations: [
-          entity("k3", { commentId: "r1", content: { content: "a reply" }, publishedTime: "30 minutes ago", replyLevel: 1 },
-            { channelId: "UC3", displayName: "@carol" }),
+          entity(
+            "k3",
+            {
+              commentId: "r1",
+              content: { content: "a reply" },
+              publishedTime: "30 minutes ago",
+              replyLevel: 1,
+            },
+            { channelId: "UC3", displayName: "@carol" },
+          ),
         ],
       },
     },
   };
 
   const fetchFn = async (url, options) => {
-    if (url.includes("/watch?")) return htmlResponse(watchHtml({ chatToken: "" }));
+    if (url.includes("/watch?"))
+      return htmlResponse(watchHtml({ chatToken: "" }));
     if (url.includes("/youtubei/v1/next")) {
       const token = JSON.parse(options.body).continuation;
       if (token === "c0") return jsonResponse(headerPage);
       if (token === "newest-token") return jsonResponse(newestPage);
       if (token === "reply-1") return jsonResponse(replyPage);
-      return jsonResponse({ onResponseReceivedEndpoints: [{ reloadContinuationItemsCommand: { continuationItems: [] } }] });
+      return jsonResponse({
+        onResponseReceivedEndpoints: [
+          { reloadContinuationItemsCommand: { continuationItems: [] } },
+        ],
+      });
     }
     throw new Error(`unexpected fetch: ${url}`);
   };
 
   const storage = memoryStorage();
   const events = [];
-  const engine = new CaptureEngine({
-    url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-    mode: "comment",
-  }, { postMessage: (m) => events.push(m) }, { fetchFn, storage });
+  const engine = new CaptureEngine(
+    {
+      url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      mode: "comment",
+    },
+    { postMessage: (m) => events.push(m) },
+    { fetchFn, storage },
+  );
 
   await engine.start();
 
   const comments = events.filter((e) => e.type === "message").map((e) => e.msg);
-  assert.deepEqual(comments.map((c) => c.message_id), ["c1", "c2", "r1"]);
+  assert.deepEqual(
+    comments.map((c) => c.message_id),
+    ["c1", "c2", "r1"],
+  );
   assert.equal(comments[0].user_handle, "@alice");
   assert.equal(comments[0].like_count, 42);
   assert.equal(comments[0].author_is_uploader, true);
@@ -217,84 +336,107 @@ test("modern comment capture uses the Newest sort, entities and reply pages", as
 
 test("comment capture follows reply continuations and ends cleanly", async () => {
   const fetchFn = async (url, options) => {
-    if (url.includes("/watch?")) return htmlResponse(watchHtml({ chatToken: "" }));
+    if (url.includes("/watch?"))
+      return htmlResponse(watchHtml({ chatToken: "" }));
     if (url.includes("/youtubei/v1/next")) {
       const token = JSON.parse(options.body).continuation;
       if (token === "c0") {
         return jsonResponse({
-          onResponseReceivedActions: [{
-            appendContinuationItemsAction: {
-              continuationItems: [{
-                commentRenderer: {
-                  commentId: "c1",
-                  authorText: { runs: [{ text: "@top" }] },
-                  contentText: { runs: [{ text: "top comment" }] },
-                  publishedTimeUsec: "1763546400000000",
-                  voteCount: { simpleText: "3" },
-                  replyButton: { buttonRenderer: { command: { continuationCommand: { token: "r1" } } } },
-                },
-              }],
+          onResponseReceivedActions: [
+            {
+              appendContinuationItemsAction: {
+                continuationItems: [
+                  {
+                    commentRenderer: {
+                      commentId: "c1",
+                      authorText: { runs: [{ text: "@top" }] },
+                      contentText: { runs: [{ text: "top comment" }] },
+                      publishedTimeUsec: "1763546400000000",
+                      voteCount: { simpleText: "3" },
+                      replyButton: {
+                        buttonRenderer: {
+                          command: { continuationCommand: { token: "r1" } },
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
             },
-          }],
+          ],
         });
       }
       if (token === "r1") {
         return jsonResponse({
-          onResponseReceivedActions: [{
-            appendContinuationItemsAction: {
-              continuationItems: [
-                {
-                  commentRenderer: {
-                    commentId: "r1msg",
-                    authorText: { runs: [{ text: "@replier" }] },
-                    contentText: { runs: [{ text: "a reply" }] },
-                    publishedTimeUsec: "1763546400000000",
-                    voteCount: { simpleText: "1" },
+          onResponseReceivedActions: [
+            {
+              appendContinuationItemsAction: {
+                continuationItems: [
+                  {
+                    commentRenderer: {
+                      commentId: "r1msg",
+                      authorText: { runs: [{ text: "@replier" }] },
+                      contentText: { runs: [{ text: "a reply" }] },
+                      publishedTimeUsec: "1763546400000000",
+                      voteCount: { simpleText: "1" },
+                    },
                   },
-                },
-                {
-                  continuationItemRenderer: {
-                    button: {
-                      buttonRenderer: {
-                        text: { runs: [{ text: "Show more replies" }] },
-                        command: { continuationCommand: { token: "r2" } },
+                  {
+                    continuationItemRenderer: {
+                      button: {
+                        buttonRenderer: {
+                          text: { runs: [{ text: "Show more replies" }] },
+                          command: { continuationCommand: { token: "r2" } },
+                        },
                       },
                     },
                   },
-                },
-              ],
+                ],
+              },
             },
-          }],
+          ],
         });
       }
       if (token === "r2") {
         return jsonResponse({
-          onResponseReceivedActions: [{
-            appendContinuationItemsAction: {
-              continuationItems: [{
-                commentRenderer: {
-                  commentId: "r2msg",
-                  authorText: { runs: [{ text: "@second-replier" }] },
-                  contentText: { runs: [{ text: "another reply" }] },
-                  publishedTimeUsec: "1763546400000000",
-                  voteCount: { simpleText: "0" },
-                },
-              }],
+          onResponseReceivedActions: [
+            {
+              appendContinuationItemsAction: {
+                continuationItems: [
+                  {
+                    commentRenderer: {
+                      commentId: "r2msg",
+                      authorText: { runs: [{ text: "@second-replier" }] },
+                      contentText: { runs: [{ text: "another reply" }] },
+                      publishedTimeUsec: "1763546400000000",
+                      voteCount: { simpleText: "0" },
+                    },
+                  },
+                ],
+              },
             },
-          }],
+          ],
         });
       }
-      return jsonResponse({ onResponseReceivedActions: [{ appendContinuationItemsAction: { continuationItems: [] } }] });
+      return jsonResponse({
+        onResponseReceivedActions: [
+          { appendContinuationItemsAction: { continuationItems: [] } },
+        ],
+      });
     }
     throw new Error(`unexpected fetch: ${url}`);
   };
 
   const storage = memoryStorage();
   const events = [];
-  const engine = new CaptureEngine({
-    url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-    mode: "comment",
-  }, { postMessage: (m) => events.push(m) }, { fetchFn, storage });
+  const engine = new CaptureEngine(
+    {
+      url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      mode: "comment",
+    },
+    { postMessage: (m) => events.push(m) },
+    { fetchFn, storage },
+  );
 
   await engine.start();
 

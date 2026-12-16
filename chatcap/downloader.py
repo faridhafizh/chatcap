@@ -1,3 +1,4 @@
+import contextlib
 from datetime import datetime
 
 from yt_chat_downloader import YouTubeChatDownloader
@@ -10,10 +11,10 @@ class _Downloader(YouTubeChatDownloader):
         m = super()._parse_message_renderer(renderer, video_offset)
         if m:
             if m.get("timestamp") in ("", "0:00") and m.get("datetime"):
-                try:
-                    m["timestamp"] = datetime.fromisoformat(m["datetime"]).strftime("%H:%M:%S")
-                except ValueError:
-                    pass
+                with contextlib.suppress(ValueError):
+                    m["timestamp"] = datetime.fromisoformat(m["datetime"]).strftime(
+                        "%H:%M:%S"
+                    )
             if "purchaseAmountText" in renderer:
                 m["message_type"] = "super_chat"
             elif "headerSubtext" in renderer or "headerPrimaryText" in renderer:

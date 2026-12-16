@@ -13,7 +13,9 @@ export function openDb() {
         db.createObjectStore("sessions", { keyPath: "id" });
       }
       if (!db.objectStoreNames.contains("messages")) {
-        const store = db.createObjectStore("messages", { keyPath: ["sessionId", "key"] });
+        const store = db.createObjectStore("messages", {
+          keyPath: ["sessionId", "key"],
+        });
         store.createIndex("sessionId", "sessionId");
       }
       const messages = req.transaction.objectStore("messages");
@@ -21,7 +23,9 @@ export function openDb() {
         messages.createIndex("session_seq", ["sessionId", "seq"]);
       }
       if (!db.objectStoreNames.contains("sessionUsers")) {
-        const users = db.createObjectStore("sessionUsers", { keyPath: ["sessionId", "userId"] });
+        const users = db.createObjectStore("sessionUsers", {
+          keyPath: ["sessionId", "userId"],
+        });
         users.createIndex("userId", "userId");
       }
       // v1 rows remain valid: history is only recorded as messages are added
@@ -31,9 +35,20 @@ export function openDb() {
         sessions.openCursor().onsuccess = (cursorEvent) => {
           const cursor = cursorEvent.target.result;
           if (!cursor) return;
-          cursor.update({ title: "", videoId: "", keywords: [], users: [], filterMode: "highlight",
-            finishedAt: "", status: cursor.value.status || "done", error: "", backupPending: false,
-            source: "capture", bytes: 0, ...cursor.value });
+          cursor.update({
+            title: "",
+            videoId: "",
+            keywords: [],
+            users: [],
+            filterMode: "highlight",
+            finishedAt: "",
+            status: cursor.value.status || "done",
+            error: "",
+            backupPending: false,
+            source: "capture",
+            bytes: 0,
+            ...cursor.value,
+          });
           cursor.continue();
         };
       }
@@ -69,16 +84,25 @@ export async function createSession(meta) {
     bytes: 0,
     ...meta,
   };
-  await request(db.transaction("sessions", "readwrite").objectStore("sessions").put(session));
+  await request(
+    db
+      .transaction("sessions", "readwrite")
+      .objectStore("sessions")
+      .put(session),
+  );
   return session;
 }
 
 export async function updateSession(id, patch) {
   const db = await openDb();
-  const current = await request(db.transaction("sessions", "readonly").objectStore("sessions").get(id));
+  const current = await request(
+    db.transaction("sessions", "readonly").objectStore("sessions").get(id),
+  );
   if (!current) return null;
   const next = { ...current, ...patch };
-  await request(db.transaction("sessions", "readwrite").objectStore("sessions").put(next));
+  await request(
+    db.transaction("sessions", "readwrite").objectStore("sessions").put(next),
+  );
   return next;
 }
 
@@ -91,9 +115,20 @@ export async function appendMessages(sessionId, messages, startSeq = 0) {
     const users = tx.objectStore("sessionUsers");
     messages.forEach((msg, i) => {
       const seq = startSeq + i;
-      store.put({ ...msg, sessionId, key: msg.message_id || `${sessionId}-${seq}`, seq });
+      store.put({
+        ...msg,
+        sessionId,
+        key: msg.message_id || `${sessionId}-${seq}`,
+        seq,
+      });
       const userId = String(msg.user_id || "").trim();
-      if (userId) users.put({ sessionId, userId, displayName: msg.user_display_name || "", lastSeq: seq });
+      if (userId)
+        users.put({
+          sessionId,
+          userId,
+          displayName: msg.user_display_name || "",
+          lastSeq: seq,
+        });
     });
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
@@ -102,27 +137,45 @@ export async function appendMessages(sessionId, messages, startSeq = 0) {
 
 export async function getSession(id) {
   const db = await openDb();
-  return (await request(db.transaction("sessions", "readonly").objectStore("sessions").get(id))) || null;
+  return (
+    (await request(
+      db.transaction("sessions", "readonly").objectStore("sessions").get(id),
+    )) || null
+  );
 }
 
 export async function listSessions() {
   const db = await openDb();
-  const all = await request(db.transaction("sessions", "readonly").objectStore("sessions").getAll());
-  return all.sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
+  const all = await request(
+    db.transaction("sessions", "readonly").objectStore("sessions").getAll(),
+  );
+  return all.sort((a, b) =>
+    String(b.startedAt).localeCompare(String(a.startedAt)),
+  );
 }
 
 export async function getMessages(sessionId) {
   const db = await openDb();
-  const index = db.transaction("messages", "readonly").objectStore("messages").index("sessionId");
+  const index = db
+    .transaction("messages", "readonly")
+    .objectStore("messages")
+    .index("sessionId");
   const rows = await request(index.getAll(sessionId));
-  return rows.sort((a, b) => a.seq - b.seq)
+  return rows
+    .sort((a, b) => a.seq - b.seq)
     .map(({ sessionId: _s, key: _k, seq: _q, ...msg }) => msg);
 }
 
 export async function getMessagesPage(sessionId, offset = 0, limit = 200) {
   const db = await openDb();
-  const index = db.transaction("messages", "readonly").objectStore("messages").index("session_seq");
-  const range = IDBKeyRange.bound([sessionId, -Infinity], [sessionId, Infinity]);
+  const index = db
+    .transaction("messages", "readonly")
+    .objectStore("messages")
+    .index("session_seq");
+  const range = IDBKeyRange.bound(
+    [sessionId, -Infinity],
+    [sessionId, Infinity],
+  );
   const rows = [];
   return new Promise((resolve, reject) => {
     let skipped = 0;
@@ -130,7 +183,8 @@ export async function getMessagesPage(sessionId, offset = 0, limit = 200) {
     req.onsuccess = () => {
       const cursor = req.result;
       if (!cursor || rows.length >= limit) {
-        resolve(rows.map(({ sessionId: _s, key: _k, seq: _q, ...msg }) => msg)); return;
+        resolve(rows.map(({ sessionId: _s, key: _k, seq: _q, ...msg }) => msg));
+        return;
       }
       if (skipped++ >= offset) rows.push(cursor.value);
       cursor.continue();
@@ -143,13 +197,21 @@ export async function deleteSession(id) {
   const db = await openDb();
   // Read keys in their own transaction: an IDB transaction closes as soon as
   // its last request completes, so writes must happen in a fresh one.
-  const index = db.transaction("messages", "readonly").objectStore("messages").index("sessionId");
+  const index = db
+    .transaction("messages", "readonly")
+    .objectStore("messages")
+    .index("sessionId");
   const keys = await request(index.getAllKeys(id));
-  const userIndex = db.transaction("sessionUsers", "readonly").objectStore("sessionUsers")
+  const userIndex = db
+    .transaction("sessionUsers", "readonly")
+    .objectStore("sessionUsers")
     .getAllKeys(IDBKeyRange.bound([id, ""], [id, "\uffff"]));
   const userKeys = await request(userIndex);
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(["sessions", "messages", "sessionUsers"], "readwrite");
+    const tx = db.transaction(
+      ["sessions", "messages", "sessionUsers"],
+      "readwrite",
+    );
     tx.objectStore("sessions").delete(id);
     const store = tx.objectStore("messages");
     keys.forEach((key) => store.delete(key));

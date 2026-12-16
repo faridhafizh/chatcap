@@ -4,11 +4,12 @@
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || message.type !== "chatcap:page-info") return;
 
-  const canonical = document.querySelector('link[rel="canonical"]')?.href || location.href;
+  const canonical =
+    document.querySelector('link[rel="canonical"]')?.href || location.href;
   let videoId = "";
   try {
     videoId = new URL(canonical).searchParams.get("v") || "";
-  } catch (_) {
+  } catch {
     // location.href was enough; leave videoId empty
   }
 

@@ -109,7 +109,7 @@ class CommentScraper:
 
                 return islice(_gen(), None)
 
-            setattr(YoutubeIE, "_get_comments", _get_comments_wrapped)
+            YoutubeIE._get_comments = _get_comments_wrapped
             patched = (YoutubeIE, orig, own)
         except Exception:
             patched = None
@@ -122,7 +122,9 @@ class CommentScraper:
             "getcomments": True,
             "noplaylist": True,
             "ignore_no_formats_error": True,
-            "extractor_args": {"youtube": {"max_comments": ["all"], "comment_sort": ["top"]}},
+            "extractor_args": {
+                "youtube": {"max_comments": ["all"], "comment_sort": ["top"]}
+            },
         }
         info: dict[str, Any] = {}
         error: Exception | None = None
@@ -138,7 +140,7 @@ class CommentScraper:
             if patched is not None:
                 cls, orig_fn, own = patched
                 if own:
-                    setattr(cls, "_get_comments", orig_fn)
+                    cls._get_comments = orig_fn
                 else:
                     delattr(cls, "_get_comments")
 

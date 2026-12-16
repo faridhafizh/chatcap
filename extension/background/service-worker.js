@@ -11,7 +11,8 @@ const panelPorts = new Set();
 
 function configurePanel() {
   if (chrome.sidePanel?.setPanelBehavior) {
-    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })
+    chrome.sidePanel
+      .setPanelBehavior({ openPanelOnActionClick: true })
       .catch((err) => console.warn("Chatcap: panel behavior", err));
   }
 }
@@ -34,8 +35,11 @@ chrome.action.onClicked.addListener(async (tab) => {
 
 function broadcast(message) {
   for (const port of [...panelPorts]) {
-    try { port.postMessage(message); }
-    catch { panelPorts.delete(port); }
+    try {
+      port.postMessage(message);
+    } catch {
+      panelPorts.delete(port);
+    }
   }
 }
 
@@ -53,20 +57,27 @@ async function offscreenExists() {
       });
       return contexts.length > 0;
     } catch {
-      const contexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
+      const contexts = await chrome.runtime.getContexts({
+        contextTypes: ["OFFSCREEN_DOCUMENT"],
+      });
       return contexts.length > 0;
     }
   }
   if (chrome.offscreen?.hasDocument) return chrome.offscreen.hasDocument();
   // Last resort: match only the offscreen document URL, never a panel/page.
   const clients = await self.clients.matchAll();
-  return clients.some((client) => client.url === chrome.runtime.getURL(OFFSCREEN_PATH));
+  return clients.some(
+    (client) => client.url === chrome.runtime.getURL(OFFSCREEN_PATH),
+  );
 }
 
 // Returns true when a new document was created, false when one already existed.
 async function ensureOffscreen() {
   if (await offscreenExists()) return false;
-  if (creatingOffscreen) { await creatingOffscreen; return false; }
+  if (creatingOffscreen) {
+    await creatingOffscreen;
+    return false;
+  }
   if (!chrome.offscreen?.createDocument) {
     throw new Error("This browser does not support offscreen documents.");
   }
@@ -90,7 +101,8 @@ async function ensureOffscreen() {
       lastError = error;
       creatingOffscreen = null;
       const message = String(error?.message || error);
-      if (/single offscreen|already exists|already open/i.test(message)) return false;
+      if (/single offscreen|already exists|already open/i.test(message))
+        return false;
       console.warn("Chatcap: offscreen reason rejected", reasons, message);
     }
   }
@@ -112,19 +124,24 @@ chrome.runtime.onConnect.addListener((port) => {
     // The offscreen document can only use chrome.runtime, so the config is
     // handed over through this port (never through chrome.storage).
     if (pendingConfig) {
-      try { port.postMessage({ type: "run", config: pendingConfig }); }
-      catch (error) { console.warn("Chatcap: config handoff failed", error); }
+      try {
+        port.postMessage({ type: "run", config: pendingConfig });
+      } catch (error) {
+        console.warn("Chatcap: config handoff failed", error);
+      }
       pendingConfig = null;
     }
     port.onMessage.addListener((message) => {
-      if (message?.type === "ended" || message?.type === "error") captureEnded = true;
+      if (message?.type === "ended" || message?.type === "error")
+        captureEnded = true;
       broadcast(message);
       // Free the offscreen document once the capture has fully finished.
       if (message?.type === "saved") closeOffscreenSoon();
     });
     port.onDisconnect.addListener(() => {
       if (capturePort === port) capturePort = null;
-      if (!captureEnded) broadcast({ type: "status", text: "Capture worker disconnected." });
+      if (!captureEnded)
+        broadcast({ type: "status", text: "Capture worker disconnected." });
     });
   } else if (port.name === "chatcap-panel") {
     panelPorts.add(port);
@@ -134,7 +151,10 @@ chrome.runtime.onConnect.addListener((port) => {
 
 async function startCapture(config) {
   captureEnded = false;
-  if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+  if (closeTimer) {
+    clearTimeout(closeTimer);
+    closeTimer = null;
+  }
   pendingConfig = config;
 
   let created;
@@ -143,13 +163,24 @@ async function startCapture(config) {
   } catch (error) {
     pendingConfig = null;
     // Never block the user: the panel can poll on its own while it stays open.
-    console.warn("Chatcap: offscreen unavailable, using the side panel instead", error);
-    return { ok: true, mode: "panel", warning: String(error?.message || error) };
+    console.warn(
+      "Chatcap: offscreen unavailable, using the side panel instead",
+      error,
+    );
+    return {
+      ok: true,
+      mode: "panel",
+      warning: String(error?.message || error),
+    };
   }
 
   if (!created && capturePort) {
-    try { capturePort.postMessage({ type: "run", config }); pendingConfig = null; }
-    catch { capturePort = null; }
+    try {
+      capturePort.postMessage({ type: "run", config });
+      pendingConfig = null;
+    } catch {
+      capturePort = null;
+    }
   }
 
   if (!created && !capturePort) {
@@ -169,9 +200,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const type = message?.type;
 
   if (type === "chatcap:start") {
-    startCapture(message.config).then(sendResponse).catch((error) => {
-      sendResponse({ ok: false, error: String(error?.message || error) });
-    });
+    startCapture(message.config)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ ok: false, error: String(error?.message || error) });
+      });
     return true;
   }
 
@@ -181,9 +214,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         capturePort.postMessage({ type: "stop" });
         sendResponse({ ok: true });
         return true;
-      } catch { /* fall through to a runtime message */ }
+      } catch {
+        /* fall through to a runtime message */
+      }
     }
-    chrome.runtime.sendMessage({ type: "chatcap:stop-offscreen" })
+    chrome.runtime
+      .sendMessage({ type: "chatcap:stop-offscreen" })
       .then(() => sendResponse({ ok: true }))
       .catch(() => sendResponse({ ok: false, error: "No active capture." }));
     return true;
@@ -198,7 +234,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (type === "chatcap:open-panel") {
     chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
       if (tab && chrome.sidePanel?.open) {
-        chrome.sidePanel.open({ tabId: tab.id }).then(() => sendResponse({ ok: true }));
+        chrome.sidePanel
+          .open({ tabId: tab.id })
+          .then(() => sendResponse({ ok: true }));
       } else {
         sendResponse({ ok: false });
       }

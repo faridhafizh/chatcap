@@ -17,8 +17,11 @@ let reconnectAttempts = 0;
 // service worker restart does not break progress reporting.
 const channel = {
   postMessage(message) {
-    try { port?.postMessage(message); }
-    catch { /* the service worker is restarting */ }
+    try {
+      port?.postMessage(message);
+    } catch {
+      /* the service worker is restarting */
+    }
   },
 };
 
@@ -26,12 +29,15 @@ function begin(config) {
   if (running || !config) return;
   running = true;
   engine = new CaptureEngine(config, channel);
-  engine.start().catch((error) => {
-    console.error("Chatcap: capture crashed", error);
-  }).finally(() => {
-    running = false;
-    engine = null;
-  });
+  engine
+    .start()
+    .catch((error) => {
+      console.error("Chatcap: capture crashed", error);
+    })
+    .finally(() => {
+      running = false;
+      engine = null;
+    });
 }
 
 function stop() {

@@ -4,6 +4,7 @@ Covers all six metrics plus edge cases (empty, malformed, no-likes,
 bucket override) using the Example/ fixtures where present, and
 self-contained synthetic messages otherwise.
 """
+
 from __future__ import annotations
 
 import json
@@ -58,6 +59,7 @@ def _msg(
 # tokenization
 # --------------------------------------------------------------------------
 
+
 class TestTokenize:
     def test_lowercase_and_strip_punct(self):
         words, emojis = tokenize_words("Hello, WORLD!!! kyoko")
@@ -94,6 +96,7 @@ class TestTokenize:
 # core metrics on synthetic data
 # --------------------------------------------------------------------------
 
+
 def _synthetic(n_users=3, per_user=5):
     base = datetime(2026, 11, 2, 14, 0, 0)
     fruits = ["apple", "banana", "cherry", "mango", "peach"]
@@ -101,13 +104,15 @@ def _synthetic(n_users=3, per_user=5):
     for u in range(n_users):
         for i in range(per_user):
             dt = (base + timedelta(minutes=i)).isoformat()
-            msgs.append(_msg(
-                user=f"User{u}",
-                text=f"message {i} {fruits[u % len(fruits)]}",
-                dt=dt,
-                uid=f"UC{u}",
-                offset=i * 60000,
-            ))
+            msgs.append(
+                _msg(
+                    user=f"User{u}",
+                    text=f"message {i} {fruits[u % len(fruits)]}",
+                    dt=dt,
+                    uid=f"UC{u}",
+                    offset=i * 60000,
+                )
+            )
     return msgs
 
 
@@ -121,8 +126,10 @@ class TestMetrics:
     def test_most_active_users_ranked(self):
         msgs = _synthetic(per_user=5)
         # User0 gets 3 extra messages so it should rank first
-        msgs += [_msg(user="User0", text="extra", dt=f"2026-11-02T14:0{i}:00", uid="UC0")
-                 for i in range(3)]
+        msgs += [
+            _msg(user="User0", text="extra", dt=f"2026-11-02T14:0{i}:00", uid="UC0")
+            for i in range(3)
+        ]
         a = analyze_messages(msgs)
         assert a.most_active_users[0]["user"] == "User0"
         assert a.most_active_users[0]["messages"] == 8
@@ -162,7 +169,9 @@ class TestMetrics:
         msgs = []
         # 3 messages in minute 0, 1 in minute 5
         for i in range(3):
-            msgs.append(_msg(text="x", dt=(base + timedelta(seconds=i * 10)).isoformat()))
+            msgs.append(
+                _msg(text="x", dt=(base + timedelta(seconds=i * 10)).isoformat())
+            )
         msgs.append(_msg(text="y", dt=(base + timedelta(minutes=5)).isoformat()))
         a = analyze_messages(msgs)
         assert a.timeline
@@ -192,8 +201,18 @@ class TestMetrics:
 
     def test_participation_ranking_composite(self):
         msgs = [
-            _msg(user="Prolific", text="word1 word2 word3 word4", likes=50, mtype="comment"),
-            _msg(user="Prolific", text="word1 word2 word3 word4", likes=50, mtype="comment"),
+            _msg(
+                user="Prolific",
+                text="word1 word2 word3 word4",
+                likes=50,
+                mtype="comment",
+            ),
+            _msg(
+                user="Prolific",
+                text="word1 word2 word3 word4",
+                likes=50,
+                mtype="comment",
+            ),
             _msg(user="Quiet", text="hi", likes=1, mtype="comment"),
         ]
         a = analyze_messages(msgs, has_likes=True)
@@ -222,6 +241,7 @@ class TestMetrics:
 # loading / edge cases
 # --------------------------------------------------------------------------
 
+
 class TestEdges:
     def test_empty_list(self):
         a = analyze_messages([])
@@ -232,8 +252,10 @@ class TestEdges:
 
     def test_load_skips_malformed(self, tmp_path):
         p = tmp_path / "bad.json"
-        p.write_text(json.dumps([{"comment": "ok"}, "notadict", 123, None, {"comment": "ok2"}]),
-                     encoding="utf-8")
+        p.write_text(
+            json.dumps([{"comment": "ok"}, "notadict", 123, None, {"comment": "ok2"}]),
+            encoding="utf-8",
+        )
         res = load_messages(p)
         assert res.total_in_file == 5
         assert res.skipped == 3
@@ -267,6 +289,7 @@ class TestEdges:
 # example fixtures (if present)
 # --------------------------------------------------------------------------
 
+
 @pytest.mark.skipif(not LIVE_EXAMPLE.exists(), reason="live example missing")
 class TestLiveExample:
     def test_live_example_analyzes(self):
@@ -284,9 +307,15 @@ class TestLiveExample:
     def test_live_example_json_dict(self):
         a = analyze_file(LIVE_EXAMPLE)
         d = to_json_dict(a)
-        for key in ("summary", "most_active_users", "most_repeated_words",
-                    "most_liked", "timeline", "peak_activity",
-                    "participation_ranking"):
+        for key in (
+            "summary",
+            "most_active_users",
+            "most_repeated_words",
+            "most_liked",
+            "timeline",
+            "peak_activity",
+            "participation_ranking",
+        ):
             assert key in d
 
     def test_live_example_markdown(self):
@@ -313,6 +342,7 @@ class TestCommentsExample:
 # --------------------------------------------------------------------------
 # formatting / bar helper
 # --------------------------------------------------------------------------
+
 
 class TestFormat:
     def test_bar_full_and_empty(self):

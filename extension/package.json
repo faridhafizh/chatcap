@@ -5,6 +5,17 @@
   "type": "module",
   "description": "Browser-native Chatcap engine (no Python required)",
   "scripts": {
-    "test": "node --test tests"
+    "test": "node --test tests",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "check": "npm run format:check && npm run lint && npm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "eslint": "^9.0.0",
+    "globals": "^15.0.0",
+    "prettier": "^3.3.0"
   }
 }

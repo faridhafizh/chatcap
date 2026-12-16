@@ -6,15 +6,12 @@ import json
 import os
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
-from typing import Any
 
-from .app import ChatcapApp
+from .batch_messages import BatchError, BatchMessage, BatchURLStatus
 from .comments import CommentScraper
 from .storage import save_json_atomic
 from .streaming import ChatStreamer
-from .utils import make_filter, PLAIN_TYPES
+from .utils import make_filter
 from .worker_control import _Stop
 
 
@@ -57,6 +54,7 @@ class BatchProcessor:
         # Initialize URL status
         for url in urls:
             from .downloader import _Downloader
+
             dl = _Downloader()
             vid = dl.extract_video_id(url) or url
             self._url_status[url] = {
@@ -69,7 +67,7 @@ class BatchProcessor:
         # Load existing data if append mode
         if append:
             try:
-                with open(self.output_file, "r", encoding="utf-8") as f:
+                with open(self.output_file, encoding="utf-8") as f:
                     data = json.load(f)
                 if isinstance(data, list):
                     self._saved = list(data)
@@ -167,32 +165,3 @@ class BatchProcessor:
         # Final save
         with self._save_lock:
             save_json_atomic(list(self._saved), self.output_file)
-
-
-# Messages for TUI communication
-from textual.message import Message
-
-
-class BatchMessage(Message):
-    """A new chat message from any stream."""
-
-    def __init__(self, msg: dict) -> None:
-        self.msg = msg
-        super().__init__()
-
-
-class BatchURLStatus(Message):
-    """URL status update."""
-
-    def __init__(self, url: str, status: str) -> None:
-        self.url = url
-        self.status = status
-        super().__init__()
-
-
-class BatchError(Message):
-    """Error from a worker."""
-
-    def __init__(self, text: str) -> None:
-        self.text = text
-        super().__init__()

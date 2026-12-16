@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import re
 import threading
+from collections.abc import Iterator
 from datetime import datetime
-from typing import Iterator
 
 from dateutil import parser as date_parser
 
@@ -27,7 +27,9 @@ class ChatStreamer:
         self.finished_reason = ""
 
     def _get(self, api_key: str, version: str, cont: str, live: bool) -> dict:
-        return self.dl.get_live_chat_data(api_key, version, cont, is_live=live, retries=3)
+        return self.dl.get_live_chat_data(
+            api_key, version, cont, is_live=live, retries=3
+        )
 
     @staticmethod
     def _timeout_s(data: dict, default: float) -> float:
@@ -94,7 +96,9 @@ class ChatStreamer:
             raise RuntimeError("Could not extract ytInitialData from the page.")
         cont = dl.find_continuation(yid)
         if not cont:
-            raise RuntimeError("No live-chat continuation found — does this video have chat?")
+            raise RuntimeError(
+                "No live-chat continuation found — does this video have chat?"
+            )
 
         looks_live = bool(re.search(r'"isLive"\s*:\s*true', html))
         live = looks_live

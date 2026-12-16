@@ -44,15 +44,15 @@ Opsi (**Options** extension): prefix nama file dan auto-append video ID.
 
 ## Fitur yang di-port dari Python
 
-| Python | Browser (Phase 2) |
-|---|---|
+| Python                             | Browser (Phase 2)                                     |
+| ---------------------------------- | ----------------------------------------------------- |
 | `streaming.py` (Innertube polling) | `src/core/innertube.js` + `src/background/capture.js` |
-| `downloader.py` (renderer) | `src/core/parse.js` |
-| `comments.py` (yt-dlp) | `youtubei/v1/next` + reply continuation |
-| `storage.py` (atomic rewrite) | `src/storage/db.js` (IndexedDB, inkremental) |
-| `analytics.py` (6 metrik) | `src/core/analytics.js` (termasuk stopword Indonesia) |
-| `utils.py` (filter/warna) | `src/core/filter.js` |
-| Markdown/HTML/CSV export | `src/core/exporters.js` |
+| `downloader.py` (renderer)         | `src/core/parse.js`                                   |
+| `comments.py` (yt-dlp)             | `youtubei/v1/next` + reply continuation               |
+| `storage.py` (atomic rewrite)      | `src/storage/db.js` (IndexedDB, inkremental)          |
+| `analytics/` (6 metrik)            | `src/core/analytics.js` (termasuk stopword Indonesia) |
+| `utils.py` (filter/warna)          | `src/core/filter.js`                                  |
+| Markdown/HTML/CSV export           | `src/core/exporters.js`                               |
 
 Skema pesan **identik** dengan CLI — file di `Example/` tetap bisa dianalisis.
 
@@ -84,18 +84,17 @@ Skema pesan **identik** dengan CLI — file di `Example/` tetap bisa dianalisis.
   offscreen, capture otomatis berjalan di side panel (selama panel terbuka) dan
   pesan error lengkap ditampilkan — Start tidak lagi diblokir.
 
-
 ## Permission
 
-| Permission | Alasan |
-|---|---|
-| `sidePanel` | UI utama |
-| `activeTab`, `tabs` | baca URL tab YouTube aktif |
-| `storage` | simpan konfigurasi & status |
-| `downloads` | simpan file export |
-| `offscreen` | poller tahan lama di MV3 |
+| Permission                                                              | Alasan                                                                |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `sidePanel`                                                             | UI utama                                                              |
+| `activeTab`, `tabs`                                                     | baca URL tab YouTube aktif                                            |
+| `storage`                                                               | simpan konfigurasi & status                                           |
+| `downloads`                                                             | simpan file export                                                    |
+| `offscreen`                                                             | poller tahan lama di MV3                                              |
 | `declarativeNetRequestWithHostAccess`, rule `rules/youtube-origin.json` | ubah `Origin` request Innertube agar YouTube tidak menolak dengan 403 |
-| `host_permissions: youtube.com` | fetch Innertube API |
+| `host_permissions: youtube.com`                                         | fetch Innertube API                                                   |
 
 ## Limitasi
 
@@ -111,7 +110,10 @@ Skema pesan **identik** dengan CLI — file di `Example/` tetap bisa dianalisis.
 
 ```bash
 # core engine + polling loop (Node, tanpa browser)
-cd extension && npm test
+cd extension
+npm install          # sekali, untuk Prettier + ESLint
+npm run check        # prettier --check + eslint + node --test
+npm run format       # auto-format sesuai .prettierrc.json
 
 # uji langsung ke YouTube (butuh internet)
 node tools/smoke.mjs "https://www.youtube.com/watch?v=VIDEO_ID" comment
@@ -119,8 +121,8 @@ node tools/smoke.mjs "https://www.youtube.com/watch?v=VIDEO_ID" live
 node tools/engine-smoke.mjs "https://www.youtube.com/watch?v=VIDEO_ID" comment
 node tools/engine-smoke.mjs "https://www.youtube.com/watch?v=LIVE_ID" live 8
 
-# manifest + host lama (Python)
-python -m pytest tests -q
+# tests Python (dari folder extension, pytest di-root repository)
+python -m pytest ../tests -q
 ```
 
 ## Uninstall
