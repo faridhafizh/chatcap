@@ -7,6 +7,7 @@ from itertools import islice
 from typing import Any, cast
 
 from .downloader import _Downloader
+from .utils import is_shorts_url
 from .worker_control import _Stop
 
 
@@ -37,6 +38,7 @@ class CommentScraper:
         self.dl = _Downloader()
         self.video_url = video_url
         self.stop = stop
+        self.is_shorts = is_shorts_url(video_url)
         self.finished_reason = ""
         self.n_top = 0
         self.n_reply = 0
@@ -51,7 +53,7 @@ class CommentScraper:
             dt = datetime.fromtimestamp(ts)
             iso, date = dt.isoformat(), dt.strftime("%Y-%m-%d")
         parent = c.get("parent")
-        return {
+        msg = {
             "user_id": c.get("author_id", ""),
             "user_display_name": name,
             "user_handle": handle,
@@ -71,9 +73,43 @@ class CommentScraper:
             "purchase_amount": "",
             "video_offset_ms": "0",
         }
+        if self.is_shorts:
+            msg["is_shorts"] = True
+        return msg
 
     def run(self, emit) -> None:
-        """Calls emit(message_dict) for every comment; returns when done/stopped."""
+        """Calls emit(message_dict) for every comment; returns when done/stopped.
+
+        Shorts are scraped with the native Innertube client first (their
+        watch page may not expose comments to yt-dlp); if that yields
+        nothing, the yt-dlp path below is used as a fallback.
+        """
+        if self.is_shorts:
+            from .innertube_comments import InnertubeCommentScraper
+
+            native = InnertubeCommentScraper(
+                self.video_url, self.stop, downloader=self.dl
+            )
+            native_error: Exception | None = None
+            try:
+                native.run(emit)
+            except _Stop:
+                raise
+            except Exception as e:  # noqa: BLE001 - fall back to yt-dlp
+                native_error = e
+            self.n_top += native.n_top
+            self.n_reply += native.n_reply
+            if self.n_top + self.n_reply > 0:
+                self.finished_reason = native.finished_reason
+                return
+            self._native_hint = (
+                f" (native Shorts scrape failed: {native_error})"
+                if native_error
+                else ""
+            )
+        self._run_ytdlp(emit)
+
+    def _run_ytdlp(self, emit) -> None:
         import yt_dlp
 
         video_id = self.dl.extract_video_id(self.video_url)
@@ -160,6 +196,7 @@ class CommentScraper:
             )
         elif total == 0:
             hint = f" ({logger.problems[-1]})" if logger.problems else ""
+            hint += getattr(self, "_native_hint", "")
             self.finished_reason = f"No comments found — they may be disabled{hint}."
         else:
             self.finished_reason = f"{self.n_top} comments + {self.n_reply} replies."

@@ -10,11 +10,12 @@ import threading
 import time
 
 from .batch_messages import BatchError, BatchMessage, BatchURLStatus
-from .comments import CommentScraper
+from .capture import run_capture
 from .db import ChatDatabase
 from .storage import load_resume_state, save_json_atomic, save_resume_state
 from .streaming import ChatStreamer
 from .utils import make_filter
+from .video_mode import normalize_mode
 from .worker_control import _Stop
 
 
@@ -31,9 +32,13 @@ class BatchProcessor:
         append: bool = False,
         max_workers: int = 0,
         db_path: str | None = None,
+        mode: str | None = None,
+        auto_fallback: bool = True,
     ):
         self.urls = urls
-        self.comment_mode = comment_mode
+        self.mode = normalize_mode(mode, comment_mode=comment_mode)
+        self.auto_fallback = auto_fallback
+        self.comment_mode = self.mode == "comments"
         self.keywords = keywords
         self.users = users
         self.append = append
@@ -46,7 +51,9 @@ class BatchProcessor:
             self.output_file = db_path
             self.db = ChatDatabase(db_path)
         else:
-            default_name = "my_comments.json" if comment_mode else "my_live_chat.json"
+            default_name = (
+                "my_comments.json" if self.comment_mode else "my_live_chat.json"
+            )
             self.output_file = output_file or default_name
 
         # Shared state
@@ -191,25 +198,33 @@ class BatchProcessor:
             elif event[0] == "error":
                 self._app.post_message(BatchError(event[1]))
 
+    def _streamer_factory(self, url, stop, *, resume_state=None, on_state=None):
+        streamer = ChatStreamer(url, stop, resume_state=resume_state, on_state=on_state)
+        with self._save_lock:
+            self._streamers[url] = streamer
+        return streamer
+
     def _worker(self, url: str) -> tuple[str, str | None]:
         """Worker function for a single URL. Returns (url, error_message or None)."""
         try:
             self._post_tui(("url_status", url, "running"))
-            if self.comment_mode:
-                scraper = CommentScraper(url, self._stop)
-                scraper.run(lambda m: self._handle_message(url, m))
-                reason = scraper.finished_reason
-            else:
-                streamer = ChatStreamer(
-                    url,
-                    self._stop,
-                    resume_state=self._resume_states.get(url),
-                )
-                with self._save_lock:
-                    self._streamers[url] = streamer
-                for msg in streamer.messages():
-                    self._handle_message(url, msg)
-                reason = streamer.finished_reason
+
+            def on_fallback(text: str, _target_mode: str) -> None:
+                self._post_tui(("url_status", url, f"fallback: {text}"))
+
+            result = run_capture(
+                url,
+                self._stop,
+                lambda m: self._handle_message(url, m),
+                mode=self.mode,
+                auto_fallback=self.auto_fallback,
+                resume_state=self._resume_states.get(url),
+                on_fallback=on_fallback,
+                streamer_factory=self._streamer_factory,
+            )
+            reason = result.finished_reason
+            if result.fell_back and reason:
+                reason = f"(via {result.mode_used}) {reason}"
             if not self._stop.is_set():
                 self._post_tui(("url_status", url, f"ended: {reason}"))
             return url, None

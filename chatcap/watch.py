@@ -57,6 +57,8 @@ def resolve_live_status(
         or "youtu.be/" in url
         or "/embed/" in url
         or "/v/" in url
+        or "/shorts/" in url
+        or "/live/" in url
         or (len(vid) == 11 and url.strip() == vid)
     )
 
@@ -134,6 +136,19 @@ def watch_main(argv: list[str] | None = None) -> int:
         help="Capture comments instead of live chat",
     )
     parser.add_argument(
+        "--mode",
+        dest="mode",
+        choices=("auto", "live", "comments"),
+        default="auto",
+        help="Capture mode once live (default: auto).",
+    )
+    parser.add_argument(
+        "--no-fallback",
+        dest="auto_fallback",
+        action="store_false",
+        help="Do not fall back to the other mode when the chosen one is unavailable",
+    )
+    parser.add_argument(
         "-o", "--output", default=None, help="Output JSON path (or omit with --db)"
     )
     parser.add_argument(
@@ -202,6 +217,8 @@ def watch_main(argv: list[str] | None = None) -> int:
                             users=args.users,
                             append=args.append,
                             db_path=args.db_path,
+                            mode="comments" if args.comment else args.mode,
+                            auto_fallback=args.auto_fallback,
                         ).run()
                     except KeyboardInterrupt:
                         print("\n[watch] stopped.")

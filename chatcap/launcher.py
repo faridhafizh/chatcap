@@ -105,7 +105,8 @@ class LauncherApp(App[dict[str, Any] | None]):
 
             yield Label("Mode", classes="field-label")
             with RadioSet(id="mode-set"):
-                yield RadioButton("Live Chat", value=True, id="mode-live")
+                yield RadioButton("Auto (detect)", value=True, id="mode-auto")
+                yield RadioButton("Live Chat", id="mode-live")
                 yield RadioButton("Comments", id="mode-comments")
 
             yield Label("Output JSON file (optional)", classes="field-label")
@@ -138,9 +139,10 @@ class LauncherApp(App[dict[str, Any] | None]):
         if event.radio_set.id != "mode-set":
             return
         output_input = self.query_one("#output-file", Input)
-        comment_mode = event.pressed.id == "mode-comments"
         output_input.placeholder = (
-            "my_comments.json" if comment_mode else "my_live_chat.json"
+            "my_comments.json"
+            if event.pressed.id == "mode-comments"
+            else "my_live_chat.json"
         )
 
     def on_input_submitted(self, _event: Input.Submitted) -> None:
@@ -163,7 +165,12 @@ class LauncherApp(App[dict[str, Any] | None]):
             url_input.focus()
             return
 
-        comment_mode = self.query_one("#mode-comments", RadioButton).value
+        if self.query_one("#mode-comments", RadioButton).value:
+            mode = "comments"
+        elif self.query_one("#mode-live", RadioButton).value:
+            mode = "live"
+        else:
+            mode = "auto"
         output_raw = self.query_one("#output-file", Input).value.strip()
         keywords_raw = self.query_one("#keywords", Input).value
         users_raw = self.query_one("#users", Input).value
@@ -173,7 +180,8 @@ class LauncherApp(App[dict[str, Any] | None]):
             {
                 "video_url": video_url,
                 "output_file": output_raw or None,
-                "comment_mode": comment_mode,
+                "comment_mode": mode == "comments",
+                "mode": mode,
                 "keywords": _split_csv(keywords_raw),
                 "users": _split_csv(users_raw),
                 "append": append,

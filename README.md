@@ -88,6 +88,8 @@ chatcap "https://www.youtube.com/watch?v=VIDEO_ID" -o stream_2026-11-02.json
 | `video_url` | YouTube video URL(s) | — |
 | `--batch`, `-b` | File containing URLs (one per line, `#` comments ignored) | — |
 | `--comment`, `--comments` | Scrape regular comments (including replies) instead of streaming live chat | off |
+| `--mode` | `auto` (detect video type), `live`, or `comments` | `auto` |
+| `--no-fallback` | Disable the automatic live↔comments fallback hop | off |
 | `-o`, `--output` | Output JSON file path | `my_live_chat.json` / `my_comments.json` |
 | `--db` | Write to a SQLite database instead of JSON (recommended for long/repeated captures) | — |
 | `--append`, `-a` | Append to existing JSON output; also resumes from saved continuation state when available | off |
@@ -97,12 +99,20 @@ chatcap "https://www.youtube.com/watch?v=VIDEO_ID" -o stream_2026-11-02.json
 
 SQLite captures are deduped by `message_id` and store the full original message (`raw_json`) for round-tripping. For JSON captures, use `--append` to continue after an interruption (Chatcap saves a `.state.json` sidecar for continuation resume).
 
+**Auto mode & Shorts:** with the default `--mode auto`, Chatcap inspects the video first (live now / replay / upcoming premiere / Shorts / regular) and picks live chat when a chat continuation exists, otherwise comments. If the chosen mode turns out to be unavailable it falls back **once** to the other mode (e.g. a Shorts URL goes straight to comments; a live URL without chat falls back to comments) unless `--no-fallback` is given. Shorts comments are scraped with a native Innertube `youtubei/v1/next` client (modern `commentViewModel` entities + legacy renderers, newest-first, reply threads included) and tagged with `"is_shorts": true`; yt-dlp remains as a fallback scraper.
+
 ### Keyboard shortcuts
 
 | Key | Action |
 |---|---|
 | `q` or `Ctrl+C` | Quit (data is saved before exit) |
 | `c` | Clear the on-screen log (messages keep being saved) |
+| `h` | Show/hide the info sidebar (auto-hides on narrow terminals) |
+| `t` | Cycle theme (dark/light/nord/dracula/…) |
+| `e` | Toggle the Export menu (JSON/CSV/MD/HTML → `<name>-export.<fmt>`) |
+| `?` | Keyboard-help overlay |
+
+The TUI has a responsive two-pane layout: an info sidebar (video ID/URL, mode badge — including the detected `AUTO · <kind> → <mode>` result — totals for messages/users/likes/super chats/replies/memberships, and a small activity bar chart) next to the scrolling message log, collapsing to a single column below ~100 columns wide. Batch captures show a horizontal strip of per-video status pills (`◌/●/✅/❌ <video_id> · <count>`) above the log in the same window.
 
 ## Output format
 
@@ -255,7 +265,10 @@ chatcap/                          # Python package
 ├── batch.py                      # Batch processor for multiple URLs
 ├── batch_app.py                  # Textual TUI for batch mode
 ├── batch_messages.py             # Shared Textual messages
+├── capture.py                    # Auto mode + one-hop live↔comments fallback
 ├── comments.py                   # Comment scraper built on yt-dlp
+├── innertube_comments.py         # Native Innertube comment scraper (Shorts)
+├── video_mode.py                 # Video-kind detection (live/replay/Shorts/...)
 ├── db.py                         # SQLite storage (WAL, dedupe, resume state)
 ├── db_cli.py                     # `chatcap db` list/export/query commands
 ├── downloader.py                 # yt-chat-downloader subclass: type/timestamp fixes

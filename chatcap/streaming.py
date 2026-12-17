@@ -10,6 +10,15 @@ from typing import Any
 from dateutil import parser as date_parser
 
 from .downloader import _Downloader
+from .utils import is_shorts_url
+
+
+class NoLiveChatError(RuntimeError):
+    """The video has no live-chat continuation (regular video, Shorts, ...).
+
+    Kept distinct from other failures so callers can fall back to scraping
+    regular comments instead of surfacing a hard error.
+    """
 
 
 class ChatStreamer:
@@ -104,9 +113,10 @@ class ChatStreamer:
     def messages(self) -> Iterator[dict]:
         dl, stop = self.dl, self.stop
         video_id = dl.extract_video_id(self.video_url)
+        shorts = is_shorts_url(self.video_url)
         page_url = f"https://www.youtube.com/watch?v={video_id}"
 
-        self.status = "Fetching video page…"
+        self.status = "Fetching Shorts page…" if shorts else "Fetching video page…"
         html = dl.fetch_html(page_url)
         api_key, version, yid = dl.extract_innertube_params(html)
         if not api_key:
@@ -115,7 +125,12 @@ class ChatStreamer:
             raise RuntimeError("Could not extract ytInitialData from the page.")
         cont = dl.find_continuation(yid)
         if not cont:
-            raise RuntimeError(
+            if shorts:
+                raise NoLiveChatError(
+                    "No live-chat continuation found for this Shorts. "
+                    "Try --comment to scrape comments instead."
+                )
+            raise NoLiveChatError(
                 "No live-chat continuation found — does this video have chat?"
             )
 

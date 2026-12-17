@@ -117,6 +117,21 @@ def main() -> None:
         "ended live stream, instead of streaming the live chat.",
     )
     parser.add_argument(
+        "--mode",
+        dest="mode",
+        choices=("auto", "live", "comments"),
+        default="auto",
+        help="Capture mode: auto-detect from the video (default), stream live "
+        "chat/replay, or scrape comments. Shorts auto-detect to comments.",
+    )
+    parser.add_argument(
+        "--no-fallback",
+        dest="auto_fallback",
+        action="store_false",
+        help="Do not fall back to the other mode when the chosen one is "
+        "unavailable (e.g. no live chat on a Shorts).",
+    )
+    parser.add_argument(
         "-o",
         "--output",
         default=None,
@@ -166,6 +181,10 @@ def main() -> None:
 
     if args.db_path and args.output:
         parser.error("--db and -o/--output are mutually exclusive.")
+    if args.comment and args.mode != "auto" and args.mode != "comments":
+        parser.error(f"--comment conflicts with --mode {args.mode}.")
+    if args.comment:
+        args.mode = "comments"
 
     # Collect URLs from both positional args and batch file
     urls = list(args.video_urls)
@@ -190,6 +209,8 @@ def main() -> None:
             users=args.users,
             append=args.append,
             db_path=args.db_path,
+            mode=args.mode,
+            auto_fallback=args.auto_fallback,
         ).run()
     else:
         # Multiple URLs: use batch processor
@@ -204,5 +225,7 @@ def main() -> None:
             append=args.append,
             max_workers=args.workers,
             db_path=args.db_path,
+            mode=args.mode,
+            auto_fallback=args.auto_fallback,
         )
         processor.run()

@@ -4,6 +4,7 @@
 import {
   validateUrl,
   extractVideoId,
+  isShortsUrl,
   fetchWatchPage,
   getLiveChat,
   getCommentsPage,
@@ -11,6 +12,7 @@ import {
   parseCommentsResponse,
   findChatContinuation,
   findCommentContinuation,
+  classifyPage,
 } from "../core/innertube.js";
 import * as defaultStorage from "../storage/db.js";
 
@@ -94,9 +96,10 @@ export class CaptureEngine {
       if (!this.videoId)
         throw new Error("Could not find a video id in the URL");
 
+      this.isShorts = isShortsUrl(this.config.url);
       this.session = await this.storage.createSession({
         url: this.config.url,
-        mode: this.config.mode,
+        mode: this.config.mode || "auto",
         output: this.config.output || `chatcap-${this.videoId}`,
         videoId: this.videoId,
         keywords: this.config.keywords || [],
@@ -104,19 +107,47 @@ export class CaptureEngine {
         filterMode: "highlight",
         backupPending: Boolean(this.config.autoBackup),
       });
+      const requestedMode = this.config.mode || "auto";
       this.emit({
         type: "status",
         text:
-          this.config.mode === "comment"
-            ? "Scraping comments…"
-            : "Connecting to live chat…",
+          requestedMode === "auto"
+            ? "Detecting video type…"
+            : requestedMode === "comment"
+              ? "Scraping comments…"
+              : "Connecting to live chat…",
       });
 
-      const page = await fetchWatchPage(this.videoId, this.fetchFn);
+      const page = await fetchWatchPage(this.videoId, this.fetchFn, {
+        shorts: this.isShorts,
+      });
       if (!page.apiKey)
         throw new Error("Could not extract the YouTube API key");
-      if (this.config.mode === "comment") await this.captureComments(page);
-      else await this.captureChat(page);
+
+      // Resolve "auto" from the page itself: live/replay -> chat, Shorts and
+      // chat-less videos -> comments (mirrors chatcap/video_mode.py).
+      let mode = requestedMode;
+      if (mode === "auto") {
+        mode = classifyPage(page, this.config.url).recommendedMode;
+        this.emit({
+          type: "status",
+          text:
+            mode === "comment"
+              ? "Scraping comments…"
+              : "Connecting to live chat…",
+        });
+      }
+      this.resolvedMode = mode;
+      await this.storage
+        .updateSession(this.session.id, { mode })
+        .catch(() => {});
+
+      try {
+        if (mode === "comment") await this.captureComments(page);
+        else await this.captureChat(page);
+      } catch (error) {
+        await this.fallbackOnce(mode, page, error);
+      }
     } catch (error) {
       if (!this.stopped) {
         this.emit({ type: "error", message: error?.message || String(error) });
@@ -147,6 +178,7 @@ export class CaptureEngine {
         await this.storage
           .updateSession(this.session.id, {
             count: this.count,
+            mode: this.resolvedMode || this.config.mode || "auto",
             status: this.reason.startsWith("Error") ? "error" : "done",
             finishedAt: new Date().toISOString(),
             backupPending,
@@ -163,6 +195,64 @@ export class CaptureEngine {
         sessionId: this.session?.id || "",
         count: this.count,
       });
+    }
+  }
+
+  // One-hop fallback (see chatcap/capture.py): live chat without a
+  // continuation -> comments; empty comments on a video that detection saw
+  // chat for -> chat. Disabled by config.autoFallback === false.
+  async fallbackOnce(mode, page, error) {
+    if (this.stopped || this.config.autoFallback === false || this.count > 0) {
+      throw error;
+    }
+    const message = error?.message || String(error);
+    if (
+      mode !== "comment" &&
+      /live-chat continuation|live chat/i.test(message)
+    ) {
+      this.emit({
+        type: "status",
+        text: `No live chat (${message}); falling back to comments…`,
+      });
+      this.resolvedMode = "comment";
+      await this.storage
+        .updateSession(this.session.id, { mode: "comment" })
+        .catch(() => {});
+      const commentPage = await this.pageWithComments(page);
+      await this.captureComments(commentPage);
+      this.reason = `Fell back to comments. ${this.reason || ""}`.trim();
+      return;
+    }
+    if (mode === "comment" && /No comments found/.test(message)) {
+      const detection = classifyPage(page, this.config.url);
+      if (detection.hasChat) {
+        this.emit({
+          type: "status",
+          text: "No comments found; falling back to live chat…",
+        });
+        this.resolvedMode = "live";
+        await this.storage
+          .updateSession(this.session.id, { mode: "live" })
+          .catch(() => {});
+        await this.captureChat(page);
+        this.reason = `Fell back to live chat. ${this.reason || ""}`.trim();
+        return;
+      }
+    }
+    throw error;
+  }
+
+  // Shorts pages and watch pages expose the comments continuation in
+  // different places; use whichever page actually has one.
+  async pageWithComments(page) {
+    if (findCommentContinuation(page?.initialData)) return page;
+    try {
+      const alt = await fetchWatchPage(this.videoId, this.fetchFn, {
+        shorts: !this.isShorts,
+      });
+      return findCommentContinuation(alt?.initialData) ? alt : page;
+    } catch {
+      return page;
     }
   }
 
@@ -303,6 +393,7 @@ export class CaptureEngine {
       const { comments, nextToken, replies } = parseCommentsResponse(data);
       for (const comment of comments) {
         if (this.stopped) break;
+        if (this.isShorts) comment.is_shorts = true;
         this.accept(comment);
       }
 
@@ -327,7 +418,10 @@ export class CaptureEngine {
               replyPage,
               reply.parentId,
             );
-            for (const message of replyResult.comments) this.accept(message);
+            for (const message of replyResult.comments) {
+              if (this.isShorts) message.is_shorts = true;
+              this.accept(message);
+            }
             replyToken = replyResult.nextToken;
           } catch (error) {
             this.emit({

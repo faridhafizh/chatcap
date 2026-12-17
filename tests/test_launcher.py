@@ -40,6 +40,7 @@ class TestLauncherApp(unittest.IsolatedAsyncioTestCase):
                 "video_url": "https://www.youtube.com/watch?v=abc123",
                 "output_file": "out.json",
                 "comment_mode": True,
+                "mode": "comments",
                 "keywords": ["giveaway", "question"],
                 "users": ["@alice"],
                 "append": True,

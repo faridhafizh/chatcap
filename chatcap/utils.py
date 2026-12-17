@@ -1,4 +1,5 @@
 import hashlib
+import re
 from collections.abc import Callable
 
 
@@ -36,6 +37,39 @@ PALETTE = [
     "red",
 ]
 PLAIN_TYPES = {"text", "comment", "chat", "textmessage"}
+
+
+SHORTS_PATTERNS = (
+    r"(?:youtube\.com|m\.youtube\.com)/shorts/([^&\n?#/]+)",
+    r"youtu\.be/shorts/([^&\n?#/]+)",
+)
+
+VIDEO_ID_PATTERNS = (
+    *SHORTS_PATTERNS,
+    r"(?:youtube\.com/watch\?v=|youtu\.be/|youtube\.com/embed/)([^&\n?#/]+)",
+    r"youtube\.com/v/([^&\n?#/]+)",
+    r"youtube\.com/live/([^&\n?#/]+)",
+)
+
+
+def is_shorts_url(url: str) -> bool:
+    """Return True when the URL points to a YouTube Shorts page."""
+    return any(re.search(pattern, url) for pattern in SHORTS_PATTERNS)
+
+
+def extract_video_id(url: str) -> str | None:
+    """Extract a YouTube video ID from common URL forms (including Shorts)."""
+    if not url:
+        return None
+    for pattern in VIDEO_ID_PATTERNS:
+        match = re.search(pattern, url)
+        if match:
+            return match.group(1)
+    # Fallback: a bare 11-char-ish ID
+    candidate = url.strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]{6,}", candidate):
+        return candidate
+    return None
 
 
 def user_color(name: str) -> str:

@@ -10,16 +10,68 @@ from rich.markup import escape
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.events import Resize
 from textual.message import Message
-from textual.widgets import Footer, Header, RichLog, Static
+from textual.screen import ModalScreen
+from textual.widgets import Button, Footer, Header, Label, RichLog, Static
 
-from .comments import CommentScraper
+from .capture import run_capture
 from .db import ChatDatabase, video_id_from_url
+from .exporters import export_messages
 from .storage import load_resume_state, save_json_atomic, save_resume_state
 from .streaming import ChatStreamer
-from .utils import PLAIN_TYPES, make_filter, user_color
+from .utils import PLAIN_TYPES, is_shorts_url, make_filter, user_color
+from .video_mode import MODE_AUTO, MODE_COMMENTS, detect_mode, normalize_mode
 from .worker_control import _Stop
+
+_THEME_CYCLE = (
+    "textual-dark",
+    "textual-light",
+    "nord",
+    "dracula",
+    "catppuccin-mocha",
+    "gruvbox",
+)
+_EXPORT_FORMATS = ("json", "csv", "md", "html")
+_KIND_ICONS = {
+    "live": "🔴 LIVE",
+    "replay": "⏪ REPLAY",
+    "shorts": "🩳 SHORTS",
+    "regular": "🎬 REGULAR",
+    "upcoming_premiere": "🗓 PREMIERE",
+    "unknown": "? UNKNOWN",
+}
+
+
+class HelpScreen(ModalScreen[None]):
+    """Keyboard-help overlay (``?``)."""
+
+    CSS = """
+    HelpScreen { align: center middle; }
+    #help-card {
+        width: 64; max-width: 95%;
+        border: round $primary; background: $surface;
+        padding: 1 2; height: auto;
+    }
+    """
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="help-card"):
+            yield Label("Chatcap — keyboard shortcuts", id="help-title")
+            yield Static(
+                "q / Ctrl+C   Quit (data is saved first)\n"
+                "c            Clear the on-screen log (saved data kept)\n"
+                "h            Show/hide the info sidebar\n"
+                "t            Cycle theme (dark/light/…)\n"
+                "e            Toggle the Export menu (JSON/CSV/MD/HTML)\n"
+                "?            This help\n"
+                "Esc          Close this help"
+            )
+
+    def on_key(self, event) -> None:  # noqa: ANN001 - textual handler
+        if event.key in ("escape", "q", "?"):
+            self.dismiss(None)
 
 
 class ChatMessage(Message):
@@ -43,6 +95,29 @@ class ChatcapApp(App):
     CSS = """
     Screen { layout: vertical; }
 
+    #body { layout: horizontal; height: 1fr; }
+
+    #sidebar {
+        width: 38;
+        border: round $primary;
+        padding: 0 1;
+        margin-right: 1;
+    }
+
+    #sidebar-title { text-style: bold; height: 1; }
+    #video-info { height: auto; }
+    #stats { height: auto; }
+    #chart { height: auto; }
+
+    #export-btn { width: 100%; }
+    #export-menu { height: auto; display: none; margin-bottom: 1; }
+    #export-menu.visible { display: block; }
+    /* NOTE: do not set height/min-height on Buttons — a forced 1-row height
+       clips the label (content height becomes 0 and the text vanishes). */
+    #export-menu Button { width: 100%; margin-bottom: 0; }
+
+    #main { layout: vertical; width: 1fr; }
+
     #status {
         height: 1;
         background: $accent;
@@ -62,6 +137,10 @@ class ChatcapApp(App):
         Binding("q", "quit", "Quit", priority=True, show=True),
         Binding("ctrl+c", "quit", "Quit", priority=True, show=False),
         Binding("c", "clear", "Clear"),
+        Binding("h", "toggle_sidebar", "Sidebar"),
+        Binding("t", "cycle_theme", "Theme"),
+        Binding("e", "toggle_export", "Export"),
+        Binding("?", "help", "Help"),
     ]
 
     def __init__(
@@ -73,10 +152,21 @@ class ChatcapApp(App):
         users: list[str] | None = None,
         append: bool = False,
         db_path: str | None = None,
+        mode: str | None = None,
+        auto_fallback: bool = True,
     ):
         super().__init__()
         self.video_url = video_url
-        self.comment_mode = comment_mode
+        self.mode = normalize_mode(mode, comment_mode=comment_mode)
+        self.auto_fallback = auto_fallback
+        self.is_shorts = is_shorts_url(video_url)
+        # Concrete mode currently capturing; updated if run_capture falls back.
+        self._active_mode = (
+            MODE_COMMENTS
+            if self.mode == MODE_COMMENTS or (self.mode == MODE_AUTO and self.is_shorts)
+            else "live"
+        )
+        self.comment_mode = self._active_mode == MODE_COMMENTS
         self.db_path = db_path
         self.db: ChatDatabase | None = None
         if db_path:
@@ -84,7 +174,7 @@ class ChatcapApp(App):
             self.db = ChatDatabase(db_path, video_id=video_id_from_url(video_url))
         else:
             self.output_file = output_file or (
-                "my_comments.json" if comment_mode else "my_live_chat.json"
+                "my_comments.json" if self.comment_mode else "my_live_chat.json"
             )
         self.count = 0
         self.saved: list[dict] = []
@@ -94,6 +184,16 @@ class ChatcapApp(App):
         self._save_lock = threading.Lock()
         self._last_save = 0.0
         self._seen_ids: set[str] = set()
+        # Sidebar statistics (updated in _handle, rendered on the UI thread).
+        self._stat_likes = 0
+        self._stat_super = 0
+        self._stat_replies = 0
+        self._stat_memberships = 0
+        self._stat_users: set[str] = set()
+        self._detected_text = ""
+        self._sidebar_manual_hidden = False
+        self._last_sidebar_render = 0.0
+        self._theme_idx = 0
         self._filter = make_filter(keywords, users)
         self._resume_state: dict | None = None
         self._streamer: ChatStreamer | None = None
@@ -119,33 +219,145 @@ class ChatcapApp(App):
         elif append:
             self._resume_state = load_resume_state(self.output_file)
 
+        for prior in self.saved:
+            self._accumulate_stats(prior)
+
+    def _accumulate_stats(self, msg: dict) -> None:
+        with contextlib.suppress(TypeError, ValueError):
+            self._stat_likes += int(msg.get("like_count") or 0)
+        mtype = (msg.get("message_type") or "").lower()
+        if mtype == "super_chat":
+            self._stat_super += 1
+        elif mtype == "membership":
+            self._stat_memberships += 1
+        if msg.get("is_reply"):
+            self._stat_replies += 1
+        uid = (
+            msg.get("user_id") or msg.get("user_handle") or msg.get("user_display_name")
+        )
+        if uid:
+            self._stat_users.add(str(uid))
+
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
-        yield Vertical(
-            Static(
-                "Fetching comments…" if self.comment_mode else "Connecting to chat…",
-                id="status",
-            ),
-            RichLog(
-                id="log",
-                markup=False,
-                wrap=True,
-                highlight=False,
-                max_lines=5000,
-                auto_scroll=True,
-            ),
-        )
+        if self.mode == MODE_AUTO:
+            initial = "Detecting video type…"
+        elif self.comment_mode:
+            initial = (
+                "Fetching Shorts comments…" if self.is_shorts else "Fetching comments…"
+            )
+        else:
+            initial = (
+                "Connecting to Shorts chat…"
+                if self.is_shorts
+                else "Connecting to chat…"
+            )
+        with Horizontal(id="body"):
+            with VerticalScroll(id="sidebar"):
+                yield Static("Video", id="sidebar-title")
+                yield Static("", id="video-info")
+                yield Static("", id="stats")
+                yield Static("", id="chart")
+                yield Button("Export ▾ (E)", id="export-btn")
+                with Vertical(id="export-menu"):
+                    for fmt in _EXPORT_FORMATS:
+                        yield Button(
+                            fmt.upper(), id=f"export-{fmt}", classes="export-item"
+                        )
+            with Vertical(id="main"):
+                yield Static(
+                    initial,
+                    id="status",
+                )
+                yield RichLog(
+                    id="log",
+                    markup=False,
+                    wrap=True,
+                    highlight=False,
+                    max_lines=5000,
+                    auto_scroll=True,
+                )
         yield Footer()
 
     def on_mount(self) -> None:
-        self.title = (
-            "Chatcap · Comments" if self.comment_mode else "Chatcap · Live Chat"
-        )
+        if self.mode == MODE_AUTO:
+            label = "Auto"
+        elif self.comment_mode:
+            label = "Comments"
+        else:
+            label = "Live Chat"
+        if self.is_shorts:
+            label = f"Shorts · {label}"
+        self.title = f"Chatcap · {label}"
         self.sub_title = self.video_url
+        self._render_sidebar(force=True)
         self._thread = threading.Thread(
             target=self._worker, name="yt_worker", daemon=True
         )
         self._thread.start()
+
+    # -- sidebar ------------------------------------------------------------
+
+    def _mode_label(self) -> str:
+        if self.mode == MODE_AUTO:
+            base = self._detected_text or "detecting…"
+            return f"AUTO · {base}"
+        return "Comments" if self.comment_mode else "Live Chat"
+
+    @staticmethod
+    def _bar(value: int, width: int = 14) -> str:
+        return "█" * value + "░" * max(0, width - value)
+
+    def _render_sidebar(self, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and now - self._last_sidebar_render < 0.5:
+            return
+        self._last_sidebar_render = now
+        with contextlib.suppress(Exception):
+            info = Text()
+            info.append(f"ID: {self._video_id}\n", style="dim")
+            kind = "Shorts" if self.is_shorts else "Video"
+            info.append(f"{kind} · {self._mode_label()}\n")
+            info.append(f"{self.video_url}\n", style="dim")
+            info.append(f"saved → {self.output_file}", style="dim")
+            self.query_one("#video-info", Static).update(info)
+
+            stats = Text()
+            stats.append("Messages   ", style="dim")
+            stats.append(f"{self.count}\n", style="bold")
+            stats.append("Active users", style="dim")
+            stats.append(f" {len(self._stat_users)}\n")
+            stats.append("Likes ❤    ", style="dim")
+            stats.append(f"{self._stat_likes}\n")
+            stats.append("Super Chat 💎", style="dim")
+            stats.append(f" {self._stat_super}\n")
+            stats.append("Replies ↳  ", style="dim")
+            stats.append(f"{self._stat_replies}\n")
+            stats.append("Membership ", style="dim")
+            stats.append(f"{self._stat_memberships}")
+            self.query_one("#stats", Static).update(stats)
+
+            rows = [
+                ("❤ likes", self._stat_likes),
+                ("💎 super", self._stat_super),
+                ("↳ replies", self._stat_replies),
+            ]
+            peak = max((v for _label, v in rows), default=0) or 1
+            chart = Text()
+            chart.append("Activity\n", style="bold")
+            for label, value in rows:
+                filled = round(14 * value / peak) if value else 0
+                chart.append(f"{label:<10} {self._bar(filled)} {value}\n")
+            self.query_one("#chart", Static).update(chart)
+
+    def on_resize(self, event: Resize) -> None:
+        # Responsive layout: one column on narrow terminals.
+        with contextlib.suppress(Exception):
+            sidebar = self.query_one("#sidebar")
+            if event.size.width < 100:
+                sidebar.display = False
+            elif not self._sidebar_manual_hidden:
+                sidebar.display = True
 
     def _save_resume_state(self) -> None:
         state = self._streamer.state if self._streamer else None
@@ -185,6 +397,7 @@ class ChatcapApp(App):
                 self._seen_ids.add(mid)
             if self.db is None:
                 self.saved.append(msg)
+            self._accumulate_stats(msg)
         if self.db is not None:
             try:
                 self.db.insert(msg)
@@ -202,24 +415,45 @@ class ChatcapApp(App):
             raise _Stop from e
         self.post_message(ChatMessage(msg))
 
+    def _streamer_factory(self, url, stop, *, resume_state=None, on_state=None):
+        # Registered so periodic saves can persist resume state mid-capture.
+        self._streamer = ChatStreamer(
+            url, stop, resume_state=resume_state, on_state=lambda s: None
+        )
+        return self._streamer
+
     def _worker(self) -> None:
         try:
             self.post_message(StreamState("running"))
-            if self.comment_mode:
-                scraper = CommentScraper(self.video_url, self._stop)
-                scraper.run(self._handle)
-                reason = scraper.finished_reason
-            else:
-                streamer = ChatStreamer(
-                    self.video_url,
-                    self._stop,
-                    resume_state=self._resume_state,
-                    on_state=lambda s: None,
-                )
-                self._streamer = streamer
-                for msg in streamer.messages():
-                    self._handle(msg)
-                reason = streamer.finished_reason
+
+            def on_fallback(text: str, target_mode: str) -> None:
+                self._active_mode = target_mode
+                self.comment_mode = target_mode == MODE_COMMENTS
+                self.post_message(StreamState("fallback", text))
+
+            def detect(url: str):
+                det = detect_mode(url)
+                icon = _KIND_ICONS.get(det.kind, det.kind.upper())
+                target = "Comments" if det.recommended_mode == MODE_COMMENTS else "Live"
+                self.post_message(StreamState("detected", f"{icon} → {target}"))
+                return det
+
+            result = run_capture(
+                self.video_url,
+                self._stop,
+                self._handle,
+                mode=self.mode,
+                auto_fallback=self.auto_fallback,
+                resume_state=self._resume_state,
+                on_fallback=on_fallback,
+                detect_fn=detect,
+                streamer_factory=self._streamer_factory,
+            )
+            self._active_mode = result.mode_used
+            self.comment_mode = result.mode_used == MODE_COMMENTS
+            reason = result.finished_reason
+            if result.fell_back and reason:
+                reason = f"(via {result.mode_used}) {reason}"
             if not self._stop.is_set():
                 self.post_message(StreamState("ended", reason))
         except _Stop:
@@ -237,22 +471,40 @@ class ChatcapApp(App):
     def on_stream_state(self, event: StreamState) -> None:
         if event.kind == "running":
             self._set_status(self._live_status())
+        elif event.kind == "detected":
+            self._detected_text = event.text
+            if not self._ended:
+                self._set_status(self._live_status())
+            self._render_sidebar(force=True)
+        elif event.kind == "fallback":
+            self._set_status(f"↪ {event.text}")
+            self.notify(escape(event.text), title="Mode fallback", timeout=10)
+            self.query_one("#log", RichLog).write(
+                Text(f"FALLBACK: {event.text}", style="bold yellow")
+            )
         elif event.kind == "ended":
             self._ended = True
             extra = f" {event.text}" if event.text else ""
             what = "Done." if self.comment_mode else "Stream ended."
             unit = "comments" if self.comment_mode else "messages"
             self._set_status(
-                f"✅ {what}{extra} {self.count} {unit} saved → {self.output_file}"
+                f"✅ {self._auto_badge()}{what}{extra} {self.count} {unit} saved → {self.output_file}"
             )
+            self._render_sidebar(force=True)
         elif event.kind == "error":
             self._ended = True
             self._show_error(event.text)
 
+    def _auto_badge(self) -> str:
+        if self.mode != MODE_AUTO:
+            return ""
+        return f"[AUTO {self._detected_text}] " if self._detected_text else "[AUTO…] "
+
     def _live_status(self) -> str:
+        badge = self._auto_badge()
         if self.comment_mode:
-            return f"▶ Scraping · {self.count} comments · saving → {self.output_file}"
-        return f"▶ Live · {self.count} messages · saving → {self.output_file}"
+            return f"▶ {badge}Scraping · {self.count} comments · saving → {self.output_file}"
+        return f"▶ {badge}Live · {self.count} messages · saving → {self.output_file}"
 
     def _add_message(self, msg: dict) -> None:
         self.count += 1
@@ -296,6 +548,72 @@ class ChatcapApp(App):
         self.query_one("#log", RichLog).write(line)
         if not self._ended:
             self._set_status(self._live_status())
+        self._render_sidebar()
+
+    # -- export menu ----------------------------------------------------------
+
+    def _toggle_export_menu(self, force: bool | None = None) -> None:
+        menu = self.query_one("#export-menu")
+        visible = force if force is not None else "visible" not in menu.classes
+        menu.set_class(visible, "visible")
+        if visible:
+            # Keep all four format buttons in view on short terminals.
+            with contextlib.suppress(Exception):
+                self.query_one("#sidebar").scroll_end(animate=False)
+
+    def _export_now(self, fmt: str) -> None:
+        if self.db is not None:
+            messages = self.db.load_messages(self._video_id)
+        else:
+            with self._save_lock:
+                messages = list(self.saved)
+        if not messages:
+            self.notify("Nothing to export yet.", title="Export", timeout=4)
+            return
+        from pathlib import Path
+
+        path = Path(self.output_file)
+        out = path.with_name(f"{path.stem}-export.{fmt}")
+        try:
+            export_messages(messages, out, fmt)
+        except Exception as e:  # noqa: BLE001 - surface to the user
+            self.notify(str(e), title="Export failed", severity="error", timeout=8)
+            return
+        self.notify(f"Exported {len(messages)} messages → {out}", title="Export")
+        self.query_one("#log", RichLog).write(
+            Text(f"EXPORT: {len(messages)} messages → {out}", style="bold green")
+        )
+        self._toggle_export_menu(force=False)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        bid = event.button.id or ""
+        if bid == "export-btn":
+            self._toggle_export_menu()
+        elif bid.startswith("export-"):
+            self._export_now(bid.removeprefix("export-"))
+
+    # -- actions --------------------------------------------------------------
+
+    def action_toggle_sidebar(self) -> None:
+        sidebar = self.query_one("#sidebar")
+        # Textual reports a hidden widget's display as False.
+        hidden = bool(sidebar.display)
+        sidebar.display = "none" if hidden else "block"
+        self._sidebar_manual_hidden = hidden
+
+    def action_cycle_theme(self) -> None:
+        available = [
+            name for name in _THEME_CYCLE if name in self.available_themes
+        ] or ["textual-dark"]
+        self._theme_idx = (self._theme_idx + 1) % len(available)
+        self.theme = available[self._theme_idx]
+        self.notify(f"Theme: {self.theme}", timeout=2)
+
+    def action_toggle_export(self) -> None:
+        self._toggle_export_menu()
+
+    def action_help(self) -> None:
+        self.push_screen(HelpScreen())
 
     def _set_status(self, text: str) -> None:
         # Pass a Text object so '[' / ']' in filenames or errors aren't parsed as markup.

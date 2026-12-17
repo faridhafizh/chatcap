@@ -46,6 +46,14 @@ export function extractVideoId(url) {
   );
 }
 
+export function isShortsUrl(url) {
+  const s = String(url || "");
+  return (
+    /^https?:\/\/(?:www\.|m\.|music\.)?youtube\.com\/shorts\/[\w-]+/.test(s) ||
+    /^https?:\/\/youtu\.be\/shorts\/[\w-]+/.test(s)
+  );
+}
+
 function matchBalanced(text, start, open, close) {
   let depth = 0;
   let inString = false;
@@ -116,6 +124,9 @@ export function parsePageConfig(html) {
     playerResponse?.videoDetails?.isLive === true ||
     /"isLiveNow"\s*:\s*true/.test(html) ||
     /"isLive"\s*:\s*true/.test(html);
+  const isPremiereUpcoming =
+    /"isUpcoming"\s*:\s*true/.test(html) ||
+    /"scheduledStartTimestamp"\s*:\s*"[^"]+"/.test(html);
 
   return {
     apiKey,
@@ -123,18 +134,52 @@ export function parsePageConfig(html) {
     initialData,
     playerResponse,
     isLive,
+    isLiveNow:
+      liveDetails.isLiveNow === true || /"isLiveNow"\s*:\s*true/.test(html),
+    isPremiereUpcoming,
     streamStartMs,
   };
 }
 
-export async function fetchWatchPage(videoId, fetchFn = fetch) {
-  const response = await fetchFn(`https://www.youtube.com/watch?v=${videoId}`, {
+export async function fetchWatchPage(videoId, fetchFn = fetch, options = {}) {
+  const path = options.shorts ? `shorts/${videoId}` : `watch?v=${videoId}`;
+  const response = await fetchFn(`https://www.youtube.com/${path}`, {
     credentials: "omit",
     headers: { "Accept-Language": "en-US,en;q=0.9" },
   });
   if (!response.ok)
     throw new Error(`YouTube page returned HTTP ${response.status}`);
   return parsePageConfig(await response.text());
+}
+
+// Classify a fetched page (mirrors chatcap/video_mode.py in the Python CLI).
+export function classifyPage(page, url = "") {
+  const hasChat = Boolean(findChatContinuation(page?.initialData));
+  const hasComments = Boolean(findCommentContinuation(page?.initialData));
+  const isShorts = isShortsUrl(url);
+  const isLiveNow = page?.isLiveNow === true;
+  const isUpcoming = page?.isPremiereUpcoming === true && !isLiveNow;
+  let kind = "regular";
+  if (isUpcoming) kind = "upcoming_premiere";
+  else if (isLiveNow || page?.isLive) kind = isLiveNow ? "live" : "replay";
+  else if (isShorts) kind = "shorts";
+  else if (hasChat) kind = "replay";
+  else if (!hasComments && !hasChat) kind = "unknown";
+  const recommendedMode =
+    isLiveNow || (!isShorts && hasChat)
+      ? "live"
+      : isShorts || !hasChat
+        ? "comment"
+        : "live";
+  return {
+    kind,
+    recommendedMode,
+    hasChat,
+    hasComments,
+    isShorts,
+    isLiveNow,
+    isUpcoming,
+  };
 }
 
 export function findContinuations(obj) {
@@ -342,6 +387,7 @@ function commentItems(data) {
           (x) =>
             x?.commentRenderer ||
             x?.commentThreadRenderer ||
+            x?.commentViewModel ||
             x?.commentsHeaderRenderer,
         )
       ) {

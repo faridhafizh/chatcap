@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
 import sqlite3
 import threading
 from pathlib import Path
 from typing import Any
+
+from .utils import extract_video_id as _extract_video_id
 
 SCHEMA_VERSION = 1
 
@@ -70,19 +71,10 @@ INSERT OR IGNORE INTO messages (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
-_VIDEO_PATTERNS = (
-    r"(?:youtube\.com/watch\?v=|youtu\.be/|youtube\.com/embed/)([^&\n?#]+)",
-    r"youtube\.com/v/([^&\n?#]+)",
-)
-
 
 def video_id_from_url(url: str) -> str:
     """Extract the YouTube video ID from a URL (or return the input)."""
-    for pattern in _VIDEO_PATTERNS:
-        match = re.search(pattern, url)
-        if match:
-            return match.group(1)
-    return url
+    return _extract_video_id(url) or url
 
 
 def _as_int(value: Any) -> int | None:

@@ -10,7 +10,7 @@ from rich.markup import escape
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import HorizontalScroll, Vertical
 from textual.widgets import Footer, Header, RichLog, Static
 
 from .batch_messages import BatchError, BatchMessage, BatchURLStatus
@@ -31,12 +31,11 @@ class BatchApp(App):
         text-style: bold;
     }
 
-    #urls-panel {
-        width: 35;
-        max-width: 40%;
+    #batch-strip {
+        height: 3;
         border: round $primary;
         padding: 0 1;
-        overflow-y: auto;
+        margin-bottom: 1;
     }
 
     #log {
@@ -45,34 +44,34 @@ class BatchApp(App):
         padding: 0 1;
     }
 
-    .url-item {
-        margin: 0 0 1 0;
+    .batch-pill {
+        width: auto;
+        min-width: 18;
+        height: 1;
         padding: 0 1;
+        margin-right: 1;
     }
 
-    .url-item.running {
-        background: $success 20%;
+    .batch-pill.running {
+        background: $success 35%;
+        text-style: bold;
     }
 
-    .url-item.ended {
-        background: $warning 20%;
+    .batch-pill.ended {
+        background: $warning 35%;
     }
 
-    .url-item.error {
-        background: $error 20%;
+    .batch-pill.error {
+        background: $error 50%;
+        text-style: bold;
     }
 
-    .url-item.pending {
+    .batch-pill.pending {
         color: $text-muted;
-    }
-
-    .url-count {
-        color: $text-muted;
-        margin-left: 1;
     }
 
     #main-container {
-        layout: horizontal;
+        layout: vertical;
         height: 1fr;
     }
     """
@@ -102,46 +101,52 @@ class BatchApp(App):
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
-        with Horizontal(id="main-container"):
-            with VerticalScroll(id="urls-panel"):
-                yield Static("Streams", id="urls-title")
+        with Vertical(id="main-container"):
+            with HorizontalScroll(id="batch-strip"):
                 for url in self.urls:
                     from .downloader import _Downloader
 
                     dl = _Downloader()
                     vid = dl.extract_video_id(url) or url
                     yield Static(
-                        f"{vid}\n[dim]{url}[/dim]",
-                        id=f"url-{vid}",
-                        classes="url-item pending",
+                        f"◌ {vid} · 0",
+                        id=f"strip-{vid}",
+                        classes="batch-pill pending",
                     )
-            with Vertical():
-                yield Static(
-                    (
-                        "Starting batch capture…"
-                        if not self.comment_mode
-                        else "Starting batch comment scrape…"
-                    ),
-                    id="status",
-                )
-                yield RichLog(
-                    id="log",
-                    markup=False,
-                    wrap=True,
-                    highlight=False,
-                    max_lines=10000,
-                    auto_scroll=True,
-                )
+            yield Static(
+                (
+                    "Starting batch capture…"
+                    if not self.comment_mode
+                    else "Starting batch comment scrape…"
+                ),
+                id="status",
+            )
+            yield RichLog(
+                id="log",
+                markup=False,
+                wrap=True,
+                highlight=False,
+                max_lines=10000,
+                auto_scroll=True,
+            )
         yield Footer()
 
     def on_mount(self) -> None:
-        self.title = (
-            "Chatcap · Batch Comments"
-            if self.comment_mode
-            else "Chatcap · Batch Live Chat"
-        )
+        mode = getattr(self.processor, "mode", None)
+        if mode == "auto":
+            self.title = "Chatcap · Batch · AUTO"
+        elif self.comment_mode:
+            self.title = "Chatcap · Batch Comments"
+        else:
+            self.title = "Chatcap · Batch Live Chat"
         self.sub_title = f"{self._total} URLs → {self.output_file}"
         self._start_workers()
+
+    _PILL_ICONS = {"pending": "◌", "running": "●", "ended": "✅", "error": "❌"}
+
+    def _pill_text(self, vid: str, state: str, count: int) -> str:
+        icon = self._PILL_ICONS.get(state, "·")
+        return f"{icon} {vid} · {count}"
 
     def _start_workers(self) -> None:
         """Start worker threads for each URL."""
@@ -197,14 +202,34 @@ class BatchApp(App):
 
         dl = _Downloader()
         vid = dl.extract_video_id(url) or url
-        widget = self.query_one(f"#url-{vid}", Static)
-        classes = status.split(":")[0]  # "running", "ended", "error", "pending"
-        widget.classes = f"url-item {classes}"
+        widget = self.query_one(f"#strip-{vid}", Static)
+        state = status.split(":")[0]  # "running", "ended", "error", "pending"
+        widget.classes = f"batch-pill {state}"
         count = self.processor._url_status[url].get("count", 0)
-        widget.update(
-            f"{vid} [{classes}]\n[dim]{url}[/dim]\n[count]{count} messages[/count]"
-        )
+        widget.update(Text(self._pill_text(vid, state, count)))
         self._set_status(self._live_status())
+
+    def _refresh_pill_count(self, source_url: str) -> None:
+        from .downloader import _Downloader
+
+        if not source_url:
+            return
+        dl = _Downloader()
+        vid = dl.extract_video_id(source_url)
+        if not vid:
+            return
+        with contextlib.suppress(Exception):
+            widget = self.query_one(f"#strip-{vid}", Static)
+            state = next(
+                (
+                    c
+                    for c in ("running", "ended", "error", "pending")
+                    if c in widget.classes
+                ),
+                "running",
+            )
+            count = self.processor._url_status.get(source_url, {}).get("count", 0)
+            widget.update(Text(self._pill_text(vid, state, count)))
 
     def _live_status(self) -> str:
         running = sum(1 for f in self._futures if not f.done())
@@ -256,6 +281,7 @@ class BatchApp(App):
             line.append(f"  [{mtype}]", style="dim italic yellow")
 
         self.query_one("#log", RichLog).write(line)
+        self._refresh_pill_count(source_url)
         if not hasattr(self, "_all_done_called"):
             self._set_status(self._live_status())
 

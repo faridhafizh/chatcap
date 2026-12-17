@@ -47,6 +47,11 @@ class TestVideoId:
             ("https://youtu.be/abc123", "abc123"),
             ("https://www.youtube.com/embed/abc123", "abc123"),
             ("https://www.youtube.com/v/abc123", "abc123"),
+            ("https://www.youtube.com/shorts/abc123XYZ", "abc123XYZ"),
+            ("https://m.youtube.com/shorts/abc123XYZ", "abc123XYZ"),
+            ("https://www.youtube.com/shorts/abc123XYZ?feature=share", "abc123XYZ"),
+            ("https://youtu.be/shorts/abc123XYZ", "abc123XYZ"),
+            ("https://www.youtube.com/live/abc123XYZ", "abc123XYZ"),
             ("abc123", "abc123"),
         ],
     )
