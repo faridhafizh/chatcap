@@ -68,6 +68,15 @@ class TestChatcapAppTui(_TuiCase):
             self.assertIn("42", str(app.query_one("#stats").render()))
             self.assertIn("████", str(app.query_one("#chart").render()))
             self.assertIn("[AUTO", str(app.query_one("#status").render()))
+            # Offline sentiment block: "nice short" -> POS, "a reply" -> NEU.
+            sentiment = str(app.query_one("#sentiment").render())
+            self.assertIn("Positive", sentiment)
+            self.assertIn("Negative", sentiment)
+            self.assertIn("Neutral", sentiment)
+            self.assertIn("Avg score", sentiment)
+            self.assertEqual(app._stat_sent_pos, 1)
+            self.assertEqual(app._stat_sent_neu, 1)
+            self.assertEqual(app.saved[0]["_sentiment"]["label"], "POSITIVE")
 
     async def test_export_menu_exports_csv(self):
         out = self.tmp_path / "out.json"

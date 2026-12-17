@@ -12,6 +12,7 @@ import time
 from .batch_messages import BatchError, BatchMessage, BatchURLStatus
 from .capture import run_capture
 from .db import ChatDatabase
+from .sentiment import classify_message
 from .storage import load_resume_state, save_json_atomic, save_resume_state
 from .streaming import ChatStreamer
 from .utils import make_filter
@@ -168,6 +169,7 @@ class BatchProcessor:
                 self._seen_ids.add(mid)
             if self.db is None:
                 self._saved.append(msg)
+            classify_message(msg)
             self._count += 1
             self._url_status[url]["count"] = self._url_status[url].get("count", 0) + 1
         if self.db is not None:

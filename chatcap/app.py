@@ -19,6 +19,7 @@ from textual.widgets import Button, Footer, Header, Label, RichLog, Static
 from .capture import run_capture
 from .db import ChatDatabase, video_id_from_url
 from .exporters import export_messages
+from .sentiment import classify_message
 from .storage import load_resume_state, save_json_atomic, save_resume_state
 from .streaming import ChatStreamer
 from .utils import PLAIN_TYPES, is_shorts_url, make_filter, user_color
@@ -108,6 +109,7 @@ class ChatcapApp(App):
     #video-info { height: auto; }
     #stats { height: auto; }
     #chart { height: auto; }
+    #sentiment { height: auto; }
 
     #export-btn { width: 100%; }
     #export-menu { height: auto; display: none; margin-bottom: 1; }
@@ -190,6 +192,11 @@ class ChatcapApp(App):
         self._stat_replies = 0
         self._stat_memberships = 0
         self._stat_users: set[str] = set()
+        # Offline sentiment aggregates (label counts + compound-score sum).
+        self._stat_sent_pos = 0
+        self._stat_sent_neg = 0
+        self._stat_sent_neu = 0
+        self._stat_sent_compound = 0.0
         self._detected_text = ""
         self._sidebar_manual_hidden = False
         self._last_sidebar_render = 0.0
@@ -237,6 +244,23 @@ class ChatcapApp(App):
         )
         if uid:
             self._stat_users.add(str(uid))
+        sent = msg.get("_sentiment")
+        if not isinstance(sent, dict):
+            # Resumed/older captures have no sentiment yet — score them now.
+            sent = classify_message(msg) or None
+        if isinstance(sent, dict) and sent:
+            label = sent.get("label")
+            if label == "POSITIVE":
+                self._stat_sent_pos += 1
+            elif label == "NEGATIVE":
+                self._stat_sent_neg += 1
+            elif label == "NEUTRAL":
+                self._stat_sent_neu += 1
+            else:
+                label = None
+            if label is not None:
+                with contextlib.suppress(TypeError, ValueError):
+                    self._stat_sent_compound += float(sent.get("compound") or 0.0)
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -258,6 +282,7 @@ class ChatcapApp(App):
                 yield Static("", id="video-info")
                 yield Static("", id="stats")
                 yield Static("", id="chart")
+                yield Static("", id="sentiment")
                 yield Button("Export ▾ (E)", id="export-btn")
                 with Vertical(id="export-menu"):
                     for fmt in _EXPORT_FORMATS:
@@ -350,6 +375,26 @@ class ChatcapApp(App):
                 chart.append(f"{label:<10} {self._bar(filled)} {value}\n")
             self.query_one("#chart", Static).update(chart)
 
+            sent_total = self._stat_sent_pos + self._stat_sent_neg + self._stat_sent_neu
+            sentiment = Text()
+            sentiment.append("Sentiment\n", style="bold")
+            if sent_total:
+                sent_rows = [
+                    ("😄 Positive", self._stat_sent_pos),
+                    ("😞 Negative", self._stat_sent_neg),
+                    ("😐 Neutral", self._stat_sent_neu),
+                ]
+                sent_peak = max((v for _label, v in sent_rows), default=0) or 1
+                for label, value in sent_rows:
+                    filled = round(14 * value / sent_peak) if value else 0
+                    sentiment.append(f"{label:<11} {self._bar(filled)} {value}\n")
+                avg = self._stat_sent_compound / sent_total
+                sentiment.append("Avg score ", style="dim")
+                sentiment.append(f"{avg:+.2f}", style="bold")
+            else:
+                sentiment.append("No scored comments yet", style="dim")
+            self.query_one("#sentiment", Static).update(sentiment)
+
     def on_resize(self, event: Resize) -> None:
         # Responsive layout: one column on narrow terminals.
         with contextlib.suppress(Exception):
@@ -397,6 +442,7 @@ class ChatcapApp(App):
                 self._seen_ids.add(mid)
             if self.db is None:
                 self.saved.append(msg)
+            classify_message(msg)
             self._accumulate_stats(msg)
         if self.db is not None:
             try:

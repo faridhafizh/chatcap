@@ -101,6 +101,8 @@ SQLite captures are deduped by `message_id` and store the full original message 
 
 **Auto mode & Shorts:** with the default `--mode auto`, Chatcap inspects the video first (live now / replay / upcoming premiere / Shorts / regular) and picks live chat when a chat continuation exists, otherwise comments. If the chosen mode turns out to be unavailable it falls back **once** to the other mode (e.g. a Shorts URL goes straight to comments; a live URL without chat falls back to comments) unless `--no-fallback` is given. Shorts comments are scraped with a native Innertube `youtubei/v1/next` client (modern `commentViewModel` entities + legacy renderers, newest-first, reply threads included) and tagged with `"is_shorts": true`; yt-dlp remains as a fallback scraper.
 
+**Comment sentiment (offline ML):** every captured message with text is classified in real time as `POSITIVE` / `NEGATIVE` / `NEUTRAL` with a compound score in [-1, 1], stored as a `_sentiment` field on the saved message (so JSON/DB exports carry it). The TUI sidebar shows live label counts, an average score, and a small bar chart. Classification runs fully offline via `chatcap/sentiment.py`: a built-in Indonesian+English lexicon (phrase matching, negation flipping such as *tidak bagus* / *not good*, and emoji counts) needs no extra dependency. For stronger English nuance install the optional VADER engine with `pip install -e ".[ml]"` (pure Python, ~125 kB wheel, no model files); when present its score is ensembled 50/50 with the lexicon — which also keeps Indonesian comments scoring correctly. Force an engine with `CHATCAP_SENTIMENT_ENGINE=lexicon|vader|hybrid`.
+
 ### Keyboard shortcuts
 
 | Key | Action |
@@ -112,7 +114,7 @@ SQLite captures are deduped by `message_id` and store the full original message 
 | `e` | Toggle the Export menu (JSON/CSV/MD/HTML → `<name>-export.<fmt>`) |
 | `?` | Keyboard-help overlay |
 
-The TUI has a responsive two-pane layout: an info sidebar (video ID/URL, mode badge — including the detected `AUTO · <kind> → <mode>` result — totals for messages/users/likes/super chats/replies/memberships, and a small activity bar chart) next to the scrolling message log, collapsing to a single column below ~100 columns wide. Batch captures show a horizontal strip of per-video status pills (`◌/●/✅/❌ <video_id> · <count>`) above the log in the same window.
+The TUI has a responsive two-pane layout: an info sidebar (video ID/URL, mode badge — including the detected `AUTO · <kind> → <mode>` result — totals for messages/users/likes/super chats/replies/memberships, a small activity bar chart, and live offline sentiment counts/average score) next to the scrolling message log, collapsing to a single column below ~100 columns wide. Batch captures show a horizontal strip of per-video status pills (`◌/●/✅/❌ <video_id> · <count>`) above the log in the same window.
 
 ## Output format
 
@@ -340,6 +342,7 @@ npm run format   # auto-format
 | `No live-chat continuation found` | The video has no live chat or replay chat. Try `--comment` instead. |
 | `No comments found — they may be disabled` | The uploader disabled comments, or YouTube blocked the request. |
 | Comment mode stops early | `yt-dlp` hit an error mid-way. Chatcap keeps what it collected; update with `pip install -U yt-dlp` and retry. |
+| `Unable to download API page: HTTP Error 403` | YouTube rejected `yt-dlp`'s call to the Innertube `next` API (the internal endpoint the web client uses for paging) — bot check, login-required video, rate/IP reputation, or a missing JavaScript runtime for yt-dlp's challenge solver. Chatcap automatically rescues with its native Innertube client (also after a partial yt-dlp capture, skipping duplicates); if that also fails, update with `pip install -U yt-dlp yt-chat-downloader`, retry later or on another network, and avoid hammering YouTube with repeated captures. |
 | Extraction errors after a YouTube change | Update the scraping libraries: `pip install -U yt-dlp yt-chat-downloader`. |
 
 ## Disclaimer

@@ -20,6 +20,9 @@ dependencies = [
 chatcap = "chatcap.cli:main"
 
 [project.optional-dependencies]
+# Optional offline sentiment engine (pure Python, ~125 kB wheel, no model
+# files). Without it, chatcap/sentiment.py uses its built-in ID/EN lexicon.
+ml = ["vaderSentiment>=3.3.2"]
 test = ["pytest", "pytest-mock"]
 dev = [
     "black>=24.0",
