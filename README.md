@@ -371,4 +371,4 @@ Issues and pull requests are welcome! Please keep changes focused and describe h
 
 ## 📄 License
 
-Released under the [MIT License](LICENSE). © 2026 Muhammad Farid Hafizh.
+Released under the [MIT License](LICENSE). © 2026 faridhafizh.
