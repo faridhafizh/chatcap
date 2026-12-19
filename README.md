@@ -9,39 +9,46 @@
 [![TUI](https://img.shields.io/badge/UI-Textual-8A2BE2)](https://github.com/Textualize/textual)
 [![Version](https://img.shields.io/badge/version-0.3.0-blue)](pyproject.toml)
 
+[Features](#-features) · [Quick start](#-quick-start) · [Usage](#-usage) · [Analytics](#-chat-analytics) · [Browser extension](#-browser-extension) · [Contributing](#-contributing)
+
+<!-- Add a demo GIF or screenshot here, e.g.:
+<img src="docs/demo.gif" alt="Chatcap terminal UI" width="800">
+-->
+
 </div>
 
 ---
 
-## Overview
+## 📖 Overview
 
-**Chatcap** is a lightweight command-line tool with a live terminal UI for capturing YouTube **live chat** and **video comments**. Give it a video URL and it will:
+**Chatcap** is a lightweight tool with a live terminal UI for capturing YouTube **live chat** and **video comments**. Give it a video URL and it will:
 
-- stream chat messages to a colorful, scrollable terminal view as they arrive,
-- continuously write everything to a structured JSON file, and
-- exit cleanly without ever leaving you with a corrupted output file.
+- **stream** chat messages to a colorful, scrollable terminal view as they arrive,
+- **save** everything continuously to a structured JSON (or SQLite) file, and
+- **exit cleanly** without ever leaving you with a corrupted output file.
 
-It works with live streams, stream replays (VODs), and regular video comment sections, including replies.
+It works with live streams, stream replays (VODs), Shorts, and regular comment sections, including replies.
 
-## Features
+## ✨ Features
 
-- 🔴 **Live chat streaming** — messages appear in real time, with YouTube's suggested poll delay respected.
-- ⏪ **Replay support** — automatically detects live vs. replay and walks the full chat history of ended streams.
-- 💬 **Full comment scraping** — `--comment` mode fetches all top-level comments *and* replies via `yt-dlp`.
-- 💎 **Rich message types** — Super Chats and memberships are detected and highlighted separately from plain text.
-- 🖥️ **Interactive TUI** — built with [Textual](https://github.com/Textualize/textual) and [Rich](https://github.com/Textualize/rich): per-user colors, live status bar, and a rolling log.
-- 🪟 **Windows GUI** — optional PySide6/PyQt6 desktop window (`chatcap --gui`, install with `pip install -e ".[gui]"`) with the same capture pipeline, export, watch mode, and analytics.
-- 💾 **Crash-safe saving** — JSON is written atomically (temp file + replace), throttled to about once per second, and force-saved on exit.
-- ⏱️ **Stream-relative timestamps** — live messages are stamped with elapsed stream time (`H:MM:SS`) plus a `video_offset_ms` value.
-- 🔁 **Resilient polling** — retries on transient errors with exponential backoff, de-duplicates messages by ID, refreshes continuation tokens when a live chat goes quiet, and re-syncs page/continuation state after repeated network hiccups.
-- 🧭 **Timeline scrubber** — jump through captured messages in the TUI (follow-latest toggle, prev/next/home/end navigation, notable Super Chat/membership markers).
+| | Feature | Description |
+|---|---|---|
+| 🔴 | **Live chat streaming** | Messages appear in real time, respecting YouTube's suggested poll delay. |
+| ⏪ | **Replay support** | Automatically detects live vs. replay and walks the full chat history of ended streams. |
+| 💬 | **Full comment scraping** | `--comment` fetches all top-level comments *and* replies via `yt-dlp`. |
+| 💎 | **Rich message types** | Super Chats and memberships are detected and highlighted separately from plain text. |
+| 🖥️ | **Interactive TUI** | Built with [Textual](https://github.com/Textualize/textual) and [Rich](https://github.com/Textualize/rich): per-user colors, live status bar, rolling log. |
+| 🪟 | **Desktop GUI** | Optional PySide6/PyQt6 window with the same pipeline, export, watch mode and analytics. |
+| 💾 | **Crash-safe saving** | Atomic writes (temp file + replace), throttled to ~1/sec and force-saved on exit. |
+| ⏱️ | **Stream-relative timestamps** | Elapsed stream time (`H:MM:SS`) plus a `video_offset_ms` value. |
+| 🔁 | **Resilient polling** | Exponential backoff, de-duplication by message ID, continuation-token refresh and re-sync after network hiccups. |
+| 🧭 | **Timeline scrubber** | Jump through captured messages, with markers for Super Chats and memberships. |
+| 🧠 | **Offline sentiment** | Every message is classified `POSITIVE` / `NEGATIVE` / `NEUTRAL` in real time (Indonesian + English). |
+| 📊 | **Analytics** | Top users, repeated words, peak activity, notable moments and more from saved captures. |
 
-## Requirements
+## 🚀 Quick start
 
-- Python **3.10** or newer
-- Dependencies (installed automatically): `textual`, `rich`, `yt-dlp`, `yt-chat-downloader`, `python-dateutil`
-
-## Installation
+**Requirements:** Python **3.10+**. Dependencies (`textual`, `rich`, `yt-dlp`, `yt-chat-downloader`, `python-dateutil`) are installed automatically.
 
 ```bash
 git clone https://github.com/faridhafizh/chatcap.git
@@ -54,23 +61,19 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e .
 ```
 
-This installs the `chatcap` command.
-
-## Usage
-
-```bash
-chatcap <VIDEO_URL> [--comment] [-o OUTPUT]
-```
-
-Equivalent ways to run it:
+Then capture your first stream:
 
 ```bash
 chatcap "https://www.youtube.com/watch?v=VIDEO_ID"
-python -m chatcap "https://www.youtube.com/watch?v=VIDEO_ID"
-python main.py "https://www.youtube.com/watch?v=VIDEO_ID"
 ```
 
-### Examples
+> Equivalent ways to run it: `python -m chatcap <URL>` or `python main.py <URL>`.
+
+## 🛠️ Usage
+
+```text
+chatcap <VIDEO_URL> [--comment] [-o OUTPUT]
+```
 
 ```bash
 # Capture a live stream's chat (saved to my_live_chat.json)
@@ -88,55 +91,150 @@ chatcap "https://www.youtube.com/watch?v=VIDEO_ID" -o stream_2026-11-02.json
 | Argument | Description | Default |
 |---|---|---|
 | `video_url` | YouTube video URL(s) | — |
-| `--batch`, `-b` | File containing URLs (one per line, `#` comments ignored) | — |
-| `--comment`, `--comments` | Scrape regular comments (including replies) instead of streaming live chat | off |
+| `-b`, `--batch` | File containing URLs (one per line, `#` comments ignored) | — |
+| `--comment`, `--comments` | Scrape regular comments (including replies) instead of live chat | off |
 | `--mode` | `auto` (detect video type), `live`, or `comments` | `auto` |
-| `--no-fallback` | Disable the automatic live↔comments fallback hop | off |
+| `--no-fallback` | Disable the automatic live ↔ comments fallback | off |
 | `-o`, `--output` | Output JSON file path | `my_live_chat.json` / `my_comments.json` |
-| `--db` | Write to a SQLite database instead of JSON (recommended for long/repeated captures) | — |
-| `--append`, `-a` | Append to existing JSON output; also resumes from saved continuation state when available | off |
+| `--db` | Write to a SQLite database instead of JSON (recommended for long or repeated captures) | — |
+| `-a`, `--append` | Append to existing JSON output and resume from saved state when available | off |
 | `--keyword` | Filter by keyword (repeatable, case-insensitive substring) | — |
 | `--user` | Filter by user name/id (repeatable, case-insensitive substring) | — |
-| `--workers`, `-w` | Max parallel workers for batch mode | auto |
+| `-w`, `--workers` | Max parallel workers for batch mode | auto |
 
-SQLite captures are deduped by `message_id` and store the full original message (`raw_json`) for round-tripping. For JSON captures, use `--append` to continue after an interruption (Chatcap saves a `.state.json` sidecar for continuation resume). Live captures also persist continuation/offset state during polling (with retry/backoff on network hiccups), so interrupted runs can resume more reliably.
+<details>
+<summary><b>Auto mode, Shorts and resuming</b></summary>
 
-**Auto mode & Shorts:** with the default `--mode auto`, Chatcap inspects the video first (live now / replay / upcoming premiere / Shorts / regular) and picks live chat when a chat continuation exists, otherwise comments. If the chosen mode turns out to be unavailable it falls back **once** to the other mode (e.g. a Shorts URL goes straight to comments; a live URL without chat falls back to comments) unless `--no-fallback` is given. Shorts comments are scraped with a native Innertube `youtubei/v1/next` client (modern `commentViewModel` entities + legacy renderers, newest-first, reply threads included) and tagged with `"is_shorts": true`; yt-dlp remains as a fallback scraper.
+<br>
 
-**Comment sentiment (offline ML):** every captured message with text is classified in real time as `POSITIVE` / `NEGATIVE` / `NEUTRAL` with a compound score in [-1, 1], stored as a `_sentiment` field on the saved message (so JSON/DB exports carry it). The TUI sidebar shows live label counts, an average score, and a small bar chart. Classification runs fully offline via `chatcap/sentiment.py`: a built-in Indonesian+English lexicon (phrase matching, negation flipping such as *tidak bagus* / *not good*, and emoji counts) needs no extra dependency. For stronger English nuance install the optional VADER engine with `pip install -e ".[ml]"` (pure Python, ~125 kB wheel, no model files); when present its score is ensembled 50/50 with the lexicon — which also keeps Indonesian comments scoring correctly. Force an engine with `CHATCAP_SENTIMENT_ENGINE=lexicon|vader|hybrid`.
+- **Auto mode & Shorts:** with the default `--mode auto`, Chatcap inspects the video first (live now / replay / upcoming premiere / Shorts / regular) and picks live chat when a chat continuation exists, otherwise comments. If the chosen mode turns out to be unavailable it falls back **once** to the other mode (e.g. a Shorts URL goes straight to comments) unless `--no-fallback` is given. Shorts comments are scraped with a native Innertube `youtubei/v1/next` client (newest-first, reply threads included) and tagged with `"is_shorts": true`; `yt-dlp` remains as a fallback scraper.
+- **Resuming:** SQLite captures are deduplicated by `message_id` and store the full original message (`raw_json`) for round-tripping. For JSON captures, use `--append` to continue after an interruption — Chatcap saves a `.state.json` sidecar with the continuation state.
 
-### Keyboard shortcuts
+</details>
+
+<details>
+<summary><b>Comment sentiment (offline ML)</b></summary>
+
+<br>
+
+Every captured message with text is classified in real time as `POSITIVE` / `NEGATIVE` / `NEUTRAL` with a compound score in `[-1, 1]`, stored as a `_sentiment` field (so JSON/DB exports carry it). The TUI sidebar shows live label counts, an average score and a small bar chart.
+
+Classification runs fully offline via `chatcap/sentiment.py`. A built-in Indonesian + English lexicon (phrase matching, negation flipping such as *tidak bagus* / *not good*, emoji counts) needs no extra dependency. For stronger English nuance, install the optional VADER engine:
+
+```bash
+pip install -e ".[ml]"     # pure Python, ~125 kB wheel, no model files
+```
+
+When present, VADER's score is ensembled 50/50 with the lexicon, which also keeps Indonesian comments scoring correctly. Force an engine with `CHATCAP_SENTIMENT_ENGINE=lexicon|vader|hybrid`.
+
+</details>
+
+### ⌨️ Keyboard shortcuts
 
 | Key | Action |
 |---|---|
-| `q` or `Ctrl+C` | Quit (data is saved before exit) |
+| `q` / `Ctrl+C` | Quit (data is saved before exit) |
 | `c` | Clear the on-screen log (messages keep being saved) |
 | `h` | Show/hide the info sidebar (auto-hides on narrow terminals) |
-| `t` | Cycle theme (dark/light/nord/dracula/…) |
-| `e` | Toggle the Export menu (JSON/CSV/MD/HTML → `<name>-export.<fmt>`) |
+| `t` | Cycle theme (dark / light / nord / dracula / …) |
+| `e` | Toggle the Export menu (JSON / CSV / MD / HTML → `<name>-export.<fmt>`) |
 | `f` | Toggle follow-latest on the timeline scrubber |
-| `[` / `]` or `←` / `→` | Move timeline cursor (previous/next captured message) |
-| `Home` / `End` | Jump to oldest/newest captured message |
+| `[` `]` or `←` `→` | Move timeline cursor (previous / next captured message) |
+| `Home` / `End` | Jump to oldest / newest captured message |
 | `?` | Keyboard-help overlay |
 
-The TUI has a responsive two-pane layout: an info sidebar (video ID/URL, mode badge — including the detected `AUTO · <kind> → <mode>` result — totals for messages/users/likes/super chats/replies/memberships, a small activity bar chart, and live offline sentiment counts/average score) next to the scrolling message log, collapsing to a single column below ~100 columns wide. A timeline scrubber bar above the log tracks captured message positions (with notable markers for Super Chats/memberships/pinned comments) so you can pause follow mode and jump through the capture history. Batch captures show a horizontal strip of per-video status pills (`◌/●/✅/❌ <video_id> · <count>`) above the log in the same window.
+The TUI uses a responsive two-pane layout: an info sidebar (video ID/URL, mode badge, totals for messages/users/likes/super chats/replies/memberships, an activity chart and live sentiment) next to the scrolling message log, collapsing to a single column below ~100 columns. A timeline scrubber above the log tracks captured positions so you can pause follow mode and jump through history. Batch captures show a strip of per-video status pills (`◌ / ● / ✅ / ❌ <video_id> · <count>`) in the same window.
 
-### Windows desktop GUI
+### 🪟 Desktop GUI
 
-A dark-themed PyQt/PySide GUI is included for Windows users who prefer a window over the terminal:
+A dark-themed PySide6/PyQt6 GUI is available for those who prefer a window over the terminal:
 
-```powershell
-pip install -e ".[gui]"   # installs PySide6-Essentials (PyQt6 also works)
-chatcap --gui             # or: chatcap-gui  /  python -m chatcap.gui
+```bash
+pip install -e ".[gui]"    # installs PySide6-Essentials (PyQt6 also works)
+chatcap --gui              # or: chatcap-gui  /  python -m chatcap.gui
 ```
 
-It provides a URL field with Start/Stop, mode selection (auto/live/comments), JSON or SQLite output with a file browser, append/resume and keyword/user filters, a live scrolling chat log with a follow-latest toggle and log search, watch mode (polls a channel/live URL and captures automatically when it goes live), one-click export to JSON/CSV/MD/HTML, loading existing captures, and an analytics panel with a message-timeline chart, sentiment distribution, top users/words, most-liked comments, and notable moments.
+It offers Start/Stop controls, mode selection, JSON or SQLite output, append/resume, keyword and user filters, a live chat log with search, **watch mode**, one-click export (JSON/CSV/MD/HTML), loading existing captures, and an analytics panel (timeline chart, sentiment distribution, top users/words, most-liked comments, notable moments).
 
-## Output format
+## 👀 Watch mode
 
-Chatcap writes a JSON array, one object per message. Full samples are available in the [`Example/`](Example) folder.
+Poll a channel, `@handle/live` or video URL and start capturing automatically when it goes live:
 
-**Live chat** (`Example/Youtube-Live-Chats.json`)
+```bash
+chatcap watch "https://www.youtube.com/@CHANNEL/live" --db chats.db
+chatcap watch "https://www.youtube.com/channel/UC.../live" --db chats.db --interval 30 --once
+```
+
+Watch mode reuses the normal capture pipeline (filters, DB/JSON output, resume and dedupe). Use `--db` for repeated sessions.
+
+## 🗄️ Database commands
+
+When you capture with `--db`, inspect or export the database with:
+
+```bash
+chatcap db list chats.db
+chatcap db export chats.db -o export.json
+chatcap db query chats.db "SELECT video_id, COUNT(*) AS n FROM messages GROUP BY video_id"
+```
+
+## 📊 Chat analytics
+
+Analyze a saved capture offline — no re-capture needed:
+
+```bash
+chatcap analyze my_live_chat.json
+chatcap analyze my_live_chat.json --top 10 --bucket 5m
+chatcap analyze my_comments.json --json analytics.json --markdown report.md
+```
+
+| Argument | Description | Default |
+|---|---|---|
+| `file` | Saved chat JSON (live chat or comments) | — |
+| `--db` | Analyze a SQLite capture database instead of JSON | — |
+| `--video-id` | Scope DB analysis to one video ID | — |
+| `--top` | Top-N for ranked lists | `10` |
+| `--bucket` | Timeline bucket: `60s`, `5m`, `1h`, `1d` | auto (per-minute < 2h, 5-min 2–8h, hourly > 8h) |
+| `--moment-bucket` | Notable-moment window size | `30s` |
+| `--moment-keyword` | Hype keyword for moment detection (repeatable) | built-in list |
+| `-o`, `--json` | Also write machine-readable JSON | — |
+| `--markdown` | Also write a Markdown report with ASCII charts | — |
+| `--no-tables` | Suppress terminal tables (useful when writing files) | off |
+
+**Metrics** (implemented in the `chatcap/analytics/` subpackage):
+
+- **Most Active Users** — message count per user (share %, handle, type split)
+- **Most Repeated Words** — normalized tokens with stopwords removed; emojis ranked separately
+- **Most Liked Comments** — by `like_count`; reports "no like data" for live chat instead of faking it
+- **Message Frequency Timeline** — bucketed counts, empty buckets as `0`
+- **Peak Chat Activity** — busiest bucket plus the top 3 peaks
+- **Notable Moments** — spike / Super Chat / keyword-surge windows with a YouTube `?t=` jump marker
+- **User Participation Ranking** — composite score (messages, share, likes, average length)
+
+Output is available as Rich terminal tables, structured JSON, and a Markdown report with ASCII bar charts. No extra dependencies: single-pass `Counter`-based aggregation handles 10k–100k+ messages efficiently.
+
+## 🧩 Browser extension
+
+Chatcap is also available as a **side panel extension for Chrome and Edge**, living in [`extension/`](extension). It runs **natively in the browser with no Python required**: Innertube scraping, analytics and export are ported to JavaScript, and the poller runs in an *offscreen document* so capture continues while the panel is closed.
+
+```text
+YouTube tab → Side Panel → Service Worker → Offscreen poller → youtubei/v1/*
+                   ↑             │                  ↓
+                   └──── relay ──┴──── IndexedDB → export JSON/CSV/MD/HTML
+```
+
+**Install (unpacked):**
+
+1. Open `chrome://extensions` and enable **Developer mode**
+2. Click **Load unpacked** and select the `extension/` folder
+3. Open a YouTube video, click the Chatcap icon, then **Start capture** → choose a session → **Export**
+
+The message schema is identical to the CLI, so `chatcap analyze file.json` works on extension exports too. See [`extension/README.md`](extension/README.md) for the full guide, architecture and troubleshooting. The Phase 1 native-messaging backend is kept in `extension/native-host/` as an optional fallback.
+
+## 🧾 Output format
+
+Chatcap writes a JSON array with one object per message. Full samples are in the [`Example/`](Example) folder.
+
+**Live chat** — `Example/Youtube-Live-Chats.json`
 
 ```json
 {
@@ -154,7 +252,7 @@ Chatcap writes a JSON array, one object per message. Full samples are available 
 }
 ```
 
-**Comments** (`Example/Youtube-VOD-Comments.json`) include extra fields:
+**Comments** — `Example/Youtube-VOD-Comments.json` — add these fields:
 
 ```json
 {
@@ -169,8 +267,6 @@ Chatcap writes a JSON array, one object per message. Full samples are available 
 }
 ```
 
-### Message types
-
 | `message_type` | Meaning |
 |---|---|
 | `text` | Regular live chat message |
@@ -178,166 +274,70 @@ Chatcap writes a JSON array, one object per message. Full samples are available 
 | `membership` | Membership event or milestone |
 | `comment` | Regular video comment (top-level or reply) |
 
-## Browser extension (Chrome / Edge) 🧩
+## 🏗️ Architecture
 
-🆕 **Fitur baru dari project ini:** extension sepenuhnya ada di folder
-[`extension/`](extension/) — versi Phase 2 di mana engine scraping, analytics, dan export
-dijalankan **native di browser** (tidak butuh Python).
+A background worker thread fetches data while the Textual UI renders it, so the interface stays responsive. Messages are persisted incrementally (atomic JSON or SQLite WAL), and capture state (continuation/offset) is saved so interrupted runs can resume. In comment mode, `yt-dlp`'s internal comment generator is wrapped so comments appear in the UI as they arrive rather than at the very end.
 
-Chatcap juga tersedia sebagai **side panel extension** di Chrome dan Edge. Sejak
-Phase 2, extension ini **berjalan native di browser tanpa Python**: scraping Innertube,
-analytics, dan export di-port ke JavaScript, dengan poller di *offscreen document*
-agar capture tetap jalan saat panel ditutup.
+<details>
+<summary><b>Python package layout</b></summary>
 
 ```text
-YouTube tab → Side Panel → Service Worker → Offscreen poller → youtubei/v1/*
-                   ↑             │                  ↓
-                   └──── relay ──┴──── IndexedDB → export JSON/CSV/MD/HTML
-```
-
-Langkah singkat:
-
-```text
-chrome://extensions → Developer mode → Load unpacked → pilih folder extension/
-→ buka YouTube → klik ikon Chatcap → Start capture → pilih sesi → Export
-```
-
-Skema pesan identik dengan CLI, jadi `chatcap analyze file.json` tetap bisa dipakai
-untuk hasil export. Panduan lengkap, arsitektur, dan troubleshooting ada di
-[`extension/README.md`](extension/README.md). (Backend native messaging Phase 1
-masih disimpan di `extension/native-host/` sebagai fallback opsional.)
-
-## Watch mode (auto-capture when live)
-
-Poll a channel/`@handle/live`/video URL and start capture automatically when it goes live:
-
-```bash
-chatcap watch "https://www.youtube.com/@CHANNEL/live" --db chats.db
-chatcap watch "https://www.youtube.com/channel/UC.../live" --db chats.db --interval 30 --once
-```
-
-Watch mode reuses the normal capture pipeline (filters, DB/JSON output, resume/dedupe). Use `--db` for repeated sessions.
-
-## Database commands (SQLite)
-
-When you capture with `--db`, inspect or export the database with:
-
-```bash
-chatcap db list chats.db
-chatcap db export chats.db -o export.json
-chatcap db query chats.db "SELECT video_id, COUNT(*) AS n FROM messages GROUP BY video_id"
-```
-
-## Chat Analytics & Statistics
-
-Analyze a saved chat file offline — no re-capture needed:
-
-```bash
-chatcap analyze my_live_chat.json
-chatcap analyze my_live_chat.json --top 10 --bucket 5m
-chatcap analyze my_comments.json --json analytics.json --markdown report.md
-```
-
-| Argument | Description | Default |
-|---|---|---|
-| `file` | Saved chat JSON (live chat or comments) | — |
-| `--db` | Analyze a SQLite capture database instead of JSON | — |
-| `--video-id` | Scope DB analysis to one video ID | — |
-| `--top` | Top-N for ranked lists | `10` |
-| `--bucket` | Timeline bucket: `60s`, `5m`, `1h`, `1d` | auto (per-minute <2h, 5-min 2–8h, hourly >8h) |
-| `--moment-bucket` | Notable-moment window size | `30s` |
-| `--moment-keyword` | Hype keyword for moment detection (repeatable) | built-in list |
-| `-o`, `--json` | Also write machine-readable JSON | — |
-| `--markdown` | Also write a Markdown report with ASCII charts | — |
-| `--no-tables` | Suppress terminal tables (useful when writing files) | off |
-
-**Metrics** (all implemented in the `chatcap/analytics/` subpackage):
-- **Most Active Users** — raw message count per user (share %, handle, type split).
-- **Most Repeated Words** — lowercase + punctuation/URL/mention-stripped tokens, EN stopwords & <3-char words dropped; emojis ranked separately.
-- **Most Liked Comments** — by `like_count` when present; reports "no like data" for live chat (which has no likes) instead of faking it.
-- **Message Frequency Timeline** — bucketed counts by `datetime` (fallback `video_offset_ms`), empty buckets as `0`.
-- **Peak Chat Activity** — busiest bucket + top 3 peaks.
-- **Notable Moments** — spike/super-chat/keyword-surge windows with top messages and a YouTube `?t=` jump marker.
-- **User Participation Ranking** — composite score table (messages + share + likes + avg message length) with all components shown.
-
-Outputs: Rich terminal tables, structured JSON, and a Markdown report with ASCII bar charts. Zero new dependencies — single-pass `Counter`-based aggregation that handles 10k–100k+ messages efficiently.
-
-## How it works
-
-```
-chatcap/                          # Python package
-├── cli.py                        # Argument parsing and entry points
-├── analytics/                    # Offline JSON/SQLite analysis (focused subpackage)
-│   ├── __init__.py               # Stable public API (re-exports)
-│   ├── cli.py                    # `chatcap analyze` CLI
-│   ├── core.py                   # Single-pass metric engine
-│   ├── loading.py                # Defensive JSON/DB loading
-│   ├── models.py                 # Result dataclasses
-│   ├── moments.py                # Notable-moment (spike/hype) detection
-│   ├── helpers.py                # Time / message-field helpers
-│   ├── text.py                   # Tokenization
-│   ├── rendering.py              # Tables, JSON, Markdown output
-│   ├── constants.py              # Stopwords, regexes, buckets
-│   └── __main__.py               # `python -m chatcap.analytics`
-├── app.py                        # Textual TUI: status bar, log, keys, worker thread
-├── batch.py                      # Batch processor for multiple URLs
-├── batch_app.py                  # Textual TUI for batch mode
-├── batch_messages.py             # Shared Textual messages
-├── capture.py                    # Auto mode + one-hop live↔comments fallback
-├── comments.py                   # Comment scraper built on yt-dlp
-├── innertube_comments.py         # Native Innertube comment scraper (Shorts)
-├── video_mode.py                 # Video-kind detection (live/replay/Shorts/...)
-├── db.py                         # SQLite storage (WAL, dedupe, resume state)
-├── db_cli.py                     # `chatcap db` list/export/query commands
-├── downloader.py                 # yt-chat-downloader subclass: type/timestamp fixes
-├── exporters.py                  # Privacy-aware CLI exporters (JSON/CSV/MD/HTML)
-├── launcher.py                   # Launcher TUI
-├── storage.py                    # Atomic JSON writer + resume-state sidecar
-├── streaming.py                  # Live chat / replay polling loop (generator-based)
-├── utils.py                      # Filter + deterministic per-user color palette
-├── watch.py                      # Watch channel/live URL and auto-capture
-├── worker_control.py             # Cooperative stop signal for the worker thread
-├── __init__.py
-└── __main__.py
-```
-
-- A background worker thread fetches data while the Textual UI renders it, so the interface stays responsive.
-- Messages are persisted incrementally (atomic JSON or SQLite WAL). Capture state (continuation/offset) is saved so interrupted runs can resume.
-- In comment mode, `yt-dlp`'s internal comment generator is wrapped so comments show up in the UI as they arrive instead of only at the very end.
-
-## Project structure
-
-```
 chatcap/
-├── chatcap/                    # Python package (see "How it works")
-├── extension/                  # Chrome / Edge extension (browser-native engine)
-│   ├── src/core/               # Shared engine modules; parse.js / analytics.js are barrels
-│   ├── src/background/         # CaptureEngine
-│   ├── src/storage/            # IndexedDB layer
-│   ├── sidepanel/              # Panel entry + focused UI helpers
-│   ├── background/             # MV3 service worker
-│   ├── offscreen/, options/, report/, content/, rules/, icons/
-│   ├── native-host/            # Optional legacy Phase 1 fallback (Python)
-│   ├── tests/                  # Node tests (*.test.js)
-│   ├── tools/                  # Smoke scripts
+├── cli.py                  # Argument parsing and entry points
+├── analytics/              # Offline JSON/SQLite analysis
+│   ├── core.py             #   Single-pass metric engine
+│   ├── loading.py          #   Defensive JSON/DB loading
+│   ├── moments.py          #   Notable-moment (spike/hype) detection
+│   ├── rendering.py        #   Tables, JSON, Markdown output
+│   └── …                   #   models, helpers, text, constants, cli
+├── app.py                  # Textual TUI: status bar, log, keys, worker thread
+├── batch.py                # Batch processor for multiple URLs
+├── batch_app.py            # Textual TUI for batch mode
+├── capture.py              # Auto mode + one-hop live ↔ comments fallback
+├── comments.py             # Comment scraper built on yt-dlp
+├── innertube_comments.py   # Native Innertube comment scraper (Shorts)
+├── video_mode.py           # Video-kind detection (live/replay/Shorts/…)
+├── streaming.py            # Live chat / replay polling loop (generator-based)
+├── downloader.py           # yt-chat-downloader subclass: type/timestamp fixes
+├── storage.py              # Atomic JSON writer + resume-state sidecar
+├── db.py / db_cli.py       # SQLite storage and `chatcap db` commands
+├── exporters.py            # Privacy-aware exporters (JSON/CSV/MD/HTML)
+├── watch.py                # Watch a channel/live URL and auto-capture
+├── launcher.py             # Launcher TUI
+├── worker_control.py       # Cooperative stop signal for the worker thread
+└── utils.py                # Filters + deterministic per-user color palette
+```
+
+</details>
+
+<details>
+<summary><b>Repository structure</b></summary>
+
+```text
+chatcap/
+├── chatcap/                # Python package
+├── extension/              # Chrome / Edge extension (browser-native engine)
+│   ├── src/                #   core engine, CaptureEngine, IndexedDB layer
+│   ├── sidepanel/          #   Panel entry + UI helpers
+│   ├── background/         #   MV3 service worker
+│   ├── native-host/        #   Optional legacy Phase 1 fallback (Python)
+│   ├── tests/              #   Node tests (*.test.js)
 │   └── manifest.json
-├── tests/                      # Python tests (pytest)
-├── Example/                    # Sample JSON output
-│   ├── Youtube-Live-Chats.json
-│   └── Youtube-VOD-Comments.json
-├── main.py                     # Compatibility entry point
-├── pyproject.toml              # Packaging + Python tooling config
+├── tests/                  # Python tests (pytest)
+├── Example/                # Sample JSON output
+├── main.py                 # Compatibility entry point
+├── pyproject.toml          # Packaging + tooling config
 ├── requirements.txt
-├── CONTRIBUTING.md             # Standards, layout and commands
-├── .editorconfig
+├── CONTRIBUTING.md
 ├── LICENSE
 └── README.md
 ```
 
-## Development
+</details>
 
-Standards, layout and commands are documented in [CONTRIBUTING.md](CONTRIBUTING.md).
-Quick check:
+## 🧑‍💻 Development
+
+Standards, layout and commands are documented in [CONTRIBUTING.md](CONTRIBUTING.md). Quick check:
 
 ```bash
 # Python — from the repository root
@@ -351,32 +351,24 @@ npm run check    # prettier --check + eslint + node --test
 npm run format   # auto-format
 ```
 
-## Troubleshooting
+## 🩺 Troubleshooting
 
 | Problem | Likely cause / fix |
 |---|---|
-| `No live-chat continuation found` | The video has no live chat or replay chat. Try `--comment` instead. |
+| `No live-chat continuation found` | The video has no live or replay chat. Try `--comment` instead. |
 | `No comments found — they may be disabled` | The uploader disabled comments, or YouTube blocked the request. |
-| Comment mode stops early | `yt-dlp` hit an error mid-way. Chatcap keeps what it collected; update with `pip install -U yt-dlp` and retry. |
-| `Unable to download API page: HTTP Error 403` | YouTube rejected `yt-dlp`'s call to the Innertube `next` API (the internal endpoint the web client uses for paging) — bot check, login-required video, rate/IP reputation, or a missing JavaScript runtime for yt-dlp's challenge solver. Chatcap automatically rescues with its native Innertube client (also after a partial yt-dlp capture, skipping duplicates); if that also fails, update with `pip install -U yt-dlp yt-chat-downloader`, retry later or on another network, and avoid hammering YouTube with repeated captures. |
+| Comment mode stops early | `yt-dlp` hit an error mid-way. Chatcap keeps what it collected; run `pip install -U yt-dlp` and retry. |
+| `Unable to download API page: HTTP Error 403` | YouTube rejected `yt-dlp`'s call to the Innertube `next` API (bot check, login-required video, IP reputation, or missing JS runtime). Chatcap automatically falls back to its native Innertube client, skipping duplicates. If that also fails, run `pip install -U yt-dlp yt-chat-downloader`, retry later or on another network, and avoid repeated captures in quick succession. |
 | Extraction errors after a YouTube change | Update the scraping libraries: `pip install -U yt-dlp yt-chat-downloader`. |
 
-## Disclaimer
+## ⚠️ Disclaimer
 
-Chatcap relies on unofficial scraping of public YouTube pages and may break if YouTube changes its internals. Use it responsibly and in line with [YouTube's Terms of Service](https://www.youtube.com/t/terms) and applicable privacy laws. Captured data contains public usernames and messages, so handle and share it with care.
+Chatcap relies on unofficial scraping of public YouTube pages and may break if YouTube changes its internals. Use it responsibly and in line with [YouTube's Terms of Service](https://www.youtube.com/t/terms) and applicable privacy laws. Captured data contains public usernames and messages — handle and share it with care.
 
-## Contributing
+## 🤝 Contributing
 
-Issues and pull requests are welcome. To get started:
+Issues and pull requests are welcome! Please keep changes focused and describe how you tested them. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
 
-```bash
-git clone https://github.com/faridhafizh/chatcap.git
-cd chatcap
-pip install -e .
-```
-
-Please keep changes focused, and describe how you tested them in your pull request.
-
-## License
+## 📄 License
 
 Released under the [MIT License](LICENSE). © 2026 Muhammad Farid Hafizh.
