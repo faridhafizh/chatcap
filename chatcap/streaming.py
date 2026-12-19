@@ -181,6 +181,7 @@ class ChatStreamer:
                     if isinstance(c, str) and c:
                         seen_conts.add(c)
         idle_polls = 0
+        consecutive_errors = 0
         self.status = "live" if live else "replay"
         self._emit_state(
             video_id=video_id,
@@ -270,14 +271,43 @@ class ChatStreamer:
             if stop.wait(delay):
                 return
 
-            try:
-                data = self._get(api_key, version, cont, live)
-            except Exception as e:
-                if not live:
-                    raise
-                self.status = f"Retrying after error: {e}"
-                self._emit_state(status=self.status, continuation=cont)
-                if stop.wait(10):
-                    return
-                data = {}
-                continue
+            # Fetch next page with retry/backoff for network hiccups.
+            fetched = False
+            while not fetched and not stop.is_set():
+                try:
+                    data = self._get(api_key, version, cont, live)
+                    if consecutive_errors:
+                        # Recovered after hiccup(s): restore normal status.
+                        self.status = "live" if live else "replay"
+                        self._emit_state(status=self.status, continuation=cont)
+                    consecutive_errors = 0
+                    fetched = True
+                    break
+                except Exception as e:
+                    consecutive_errors += 1
+                    backoff = min(30.0, 2.0 * (2 ** min(consecutive_errors - 1, 4)))
+                    self.status = f"Network hiccup ({consecutive_errors}): {e}"
+                    self._emit_state(status=self.status, continuation=cont)
+                    if stop.wait(backoff):
+                        return
+                    # After repeated failures, refresh page/params and continuation.
+                    if consecutive_errors % 3 == 0:
+                        try:
+                            html = dl.fetch_html(page_url)
+                            api_key2, version2, yid2 = dl.extract_innertube_params(html)
+                            if api_key2 and version2:
+                                api_key, version = api_key2, version2
+                            fresh = dl.find_continuation(yid2) if yid2 else None
+                            if fresh:
+                                cont = fresh
+                                self._emit_state(continuation=cont, status=self.status)
+                        except Exception:
+                            # Keep trying with the last known continuation.
+                            pass
+                    # Replay mode: fail after too many consecutive errors.
+                    if not live and consecutive_errors >= 8:
+                        raise
+                    # Otherwise loop and retry.
+            if not fetched:
+                return
+

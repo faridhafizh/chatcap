@@ -32,7 +32,8 @@ It works with live streams, stream replays (VODs), and regular video comment sec
 - 🖥️ **Interactive TUI** — built with [Textual](https://github.com/Textualize/textual) and [Rich](https://github.com/Textualize/rich): per-user colors, live status bar, and a rolling log.
 - 💾 **Crash-safe saving** — JSON is written atomically (temp file + replace), throttled to about once per second, and force-saved on exit.
 - ⏱️ **Stream-relative timestamps** — live messages are stamped with elapsed stream time (`H:MM:SS`) plus a `video_offset_ms` value.
-- 🔁 **Resilient polling** — retries on transient errors, de-duplicates messages by ID, and refreshes continuation tokens when a live chat goes quiet.
+- 🔁 **Resilient polling** — retries on transient errors with exponential backoff, de-duplicates messages by ID, refreshes continuation tokens when a live chat goes quiet, and re-syncs page/continuation state after repeated network hiccups.
+- 🧭 **Timeline scrubber** — jump through captured messages in the TUI (follow-latest toggle, prev/next/home/end navigation, notable Super Chat/membership markers).
 
 ## Requirements
 
@@ -97,7 +98,7 @@ chatcap "https://www.youtube.com/watch?v=VIDEO_ID" -o stream_2026-11-02.json
 | `--user` | Filter by user name/id (repeatable, case-insensitive substring) | — |
 | `--workers`, `-w` | Max parallel workers for batch mode | auto |
 
-SQLite captures are deduped by `message_id` and store the full original message (`raw_json`) for round-tripping. For JSON captures, use `--append` to continue after an interruption (Chatcap saves a `.state.json` sidecar for continuation resume).
+SQLite captures are deduped by `message_id` and store the full original message (`raw_json`) for round-tripping. For JSON captures, use `--append` to continue after an interruption (Chatcap saves a `.state.json` sidecar for continuation resume). Live captures also persist continuation/offset state during polling (with retry/backoff on network hiccups), so interrupted runs can resume more reliably.
 
 **Auto mode & Shorts:** with the default `--mode auto`, Chatcap inspects the video first (live now / replay / upcoming premiere / Shorts / regular) and picks live chat when a chat continuation exists, otherwise comments. If the chosen mode turns out to be unavailable it falls back **once** to the other mode (e.g. a Shorts URL goes straight to comments; a live URL without chat falls back to comments) unless `--no-fallback` is given. Shorts comments are scraped with a native Innertube `youtubei/v1/next` client (modern `commentViewModel` entities + legacy renderers, newest-first, reply threads included) and tagged with `"is_shorts": true`; yt-dlp remains as a fallback scraper.
 
@@ -112,9 +113,12 @@ SQLite captures are deduped by `message_id` and store the full original message 
 | `h` | Show/hide the info sidebar (auto-hides on narrow terminals) |
 | `t` | Cycle theme (dark/light/nord/dracula/…) |
 | `e` | Toggle the Export menu (JSON/CSV/MD/HTML → `<name>-export.<fmt>`) |
+| `f` | Toggle follow-latest on the timeline scrubber |
+| `[` / `]` or `←` / `→` | Move timeline cursor (previous/next captured message) |
+| `Home` / `End` | Jump to oldest/newest captured message |
 | `?` | Keyboard-help overlay |
 
-The TUI has a responsive two-pane layout: an info sidebar (video ID/URL, mode badge — including the detected `AUTO · <kind> → <mode>` result — totals for messages/users/likes/super chats/replies/memberships, a small activity bar chart, and live offline sentiment counts/average score) next to the scrolling message log, collapsing to a single column below ~100 columns wide. Batch captures show a horizontal strip of per-video status pills (`◌/●/✅/❌ <video_id> · <count>`) above the log in the same window.
+The TUI has a responsive two-pane layout: an info sidebar (video ID/URL, mode badge — including the detected `AUTO · <kind> → <mode>` result — totals for messages/users/likes/super chats/replies/memberships, a small activity bar chart, and live offline sentiment counts/average score) next to the scrolling message log, collapsing to a single column below ~100 columns wide. A timeline scrubber bar above the log tracks captured message positions (with notable markers for Super Chats/memberships/pinned comments) so you can pause follow mode and jump through the capture history. Batch captures show a horizontal strip of per-video status pills (`◌/●/✅/❌ <video_id> · <count>`) above the log in the same window.
 
 ## Output format
 

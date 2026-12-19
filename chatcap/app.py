@@ -66,6 +66,9 @@ class HelpScreen(ModalScreen[None]):
                 "h            Show/hide the info sidebar\n"
                 "t            Cycle theme (dark/light/…)\n"
                 "e            Toggle the Export menu (JSON/CSV/MD/HTML)\n"
+                "f            Toggle follow-latest (timeline scrubber)\n"
+                "[ / ] or ←/→ Jump timeline cursor (prev/next message)\n"
+                "Home / End   Jump to oldest/newest captured message\n"
                 "?            This help\n"
                 "Esc          Close this help"
             )
@@ -128,6 +131,13 @@ class ChatcapApp(App):
         text-style: bold;
     }
 
+    #timeline {
+        height: 1;
+        padding: 0 1;
+        color: $text-muted;
+        background: $surface;
+    }
+
     #log {
         border: round $primary;
         height: 1fr;
@@ -142,6 +152,13 @@ class ChatcapApp(App):
         Binding("h", "toggle_sidebar", "Sidebar"),
         Binding("t", "cycle_theme", "Theme"),
         Binding("e", "toggle_export", "Export"),
+        Binding("f", "toggle_follow", "Follow"),
+        Binding("left_square_bracket", "timeline_prev", "Prev", show=False),
+        Binding("right_square_bracket", "timeline_next", "Next", show=False),
+        Binding("left", "timeline_prev", "Prev", show=False),
+        Binding("right", "timeline_next", "Next", show=False),
+        Binding("home", "timeline_home", "Start", show=False),
+        Binding("end", "timeline_end", "End", show=False),
         Binding("?", "help", "Help"),
     ]
 
@@ -205,6 +222,11 @@ class ChatcapApp(App):
         self._resume_state: dict | None = None
         self._streamer: ChatStreamer | None = None
         self._video_id = video_id_from_url(video_url)
+        # Timeline scrubber state (UI thread only).
+        self._timeline: list[dict] = []
+        self._timeline_cursor: int = -1
+        self._follow_latest = True
+        self._last_timeline_render = 0.0
 
         if append and not db_path:
             try:
@@ -294,6 +316,7 @@ class ChatcapApp(App):
                     initial,
                     id="status",
                 )
+                yield Static("", id="timeline")
                 yield RichLog(
                     id="log",
                     markup=False,
@@ -463,8 +486,24 @@ class ChatcapApp(App):
 
     def _streamer_factory(self, url, stop, *, resume_state=None, on_state=None):
         # Registered so periodic saves can persist resume state mid-capture.
+        def _on_state(state):
+            # Throttled save persists continuation/offset for robust resume.
+            self._save(force=False)
+            st = (state or {}).get("status") if isinstance(state, dict) else None
+            if isinstance(st, str) and st:
+                low = st.lower()
+                if "hiccup" in low or "retry" in low:
+                    with contextlib.suppress(Exception):
+                        self.call_from_thread(
+                            self._set_status,
+                            f"⚠ {self._auto_badge()}{st} · saving → {self.output_file}",
+                        )
+                elif low in ("live", "replay") and not self._ended:
+                    with contextlib.suppress(Exception):
+                        self.call_from_thread(self._set_status, self._live_status())
+
         self._streamer = ChatStreamer(
-            url, stop, resume_state=resume_state, on_state=lambda s: None
+            url, stop, resume_state=resume_state, on_state=_on_state
         )
         return self._streamer
 
@@ -591,10 +630,191 @@ class ChatcapApp(App):
         if mtype not in PLAIN_TYPES:
             line.append(f"  [{mtype}]", style="dim italic yellow")
 
-        self.query_one("#log", RichLog).write(line)
+        log = self.query_one("#log", RichLog)
+        line_index = len(log.lines)
+        log.write(line)
+        self._record_timeline_point(msg, line_index)
+        if self._follow_latest:
+            self._timeline_cursor = len(self._timeline) - 1
         if not self._ended:
             self._set_status(self._live_status())
         self._render_sidebar()
+        self._render_timeline()
+
+    # -- timeline scrubber ----------------------------------------------------
+
+    @staticmethod
+    def _msg_offset_ms(msg: dict) -> int | None:
+        raw = msg.get("video_offset_ms")
+        if raw is None or raw == "":
+            return None
+        try:
+            return int(float(str(raw)))
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _fmt_offset(ms: int | None) -> str:
+        if ms is None:
+            return "--:--:--"
+        sign = "-" if ms < 0 else ""
+        total = abs(ms) // 1000
+        h = total // 3600
+        m = (total % 3600) // 60
+        s = total % 60
+        return f"{sign}{h}:{m:02d}:{s:02d}"
+
+    def _record_timeline_point(self, msg: dict, line_index: int) -> None:
+        ts = str(msg.get("timestamp") or self._fmt_offset(self._msg_offset_ms(msg)))
+        mtype = (msg.get("message_type") or "text").lower()
+        notable = mtype in {"super_chat", "membership"} or bool(msg.get("is_pinned"))
+        self._timeline.append(
+            {
+                "line": line_index,
+                "offset_ms": self._msg_offset_ms(msg),
+                "ts": ts,
+                "notable": notable,
+                "mtype": mtype,
+            }
+        )
+        # Keep a bounded number of markers for memory; keep all notables + sparse samples.
+        if len(self._timeline) > 12000:
+            compact: list[dict] = []
+            for i, item in enumerate(self._timeline):
+                if item.get("notable") or i % 2 == 0:
+                    compact.append(item)
+            if compact:
+                # Ensure cursor points at a valid surviving entry.
+                cursor_line = None
+                if 0 <= self._timeline_cursor < len(self._timeline):
+                    cursor_line = self._timeline[self._timeline_cursor]["line"]
+                self._timeline = compact
+                if cursor_line is not None:
+                    self._timeline_cursor = min(
+                        range(len(self._timeline)),
+                        key=lambda i: abs(self._timeline[i]["line"] - cursor_line),
+                    )
+
+    def _render_timeline(self, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and now - self._last_timeline_render < 0.25:
+            return
+        self._last_timeline_render = now
+        with contextlib.suppress(Exception):
+            width = max(10, (self.size.width or 100) - 46)
+            total = len(self._timeline)
+            if total == 0:
+                self.query_one("#timeline", Static).update(
+                    Text("Timeline: waiting for messages…  (f follow, [/] jump)", style="dim")
+                )
+                return
+
+            cur = self._timeline_cursor if 0 <= self._timeline_cursor < total else total - 1
+            cur = max(0, min(cur, total - 1))
+            pos = int(round((cur / max(1, total - 1)) * (width - 1))) if total > 1 else width - 1
+            bar = ["─"] * width
+            # Mark notable points (superchat/membership/pinned).
+            for idx, item in enumerate(self._timeline):
+                if not item.get("notable"):
+                    continue
+                p = int(round((idx / max(1, total - 1)) * (width - 1))) if total > 1 else width - 1
+                if 0 <= p < width:
+                    bar[p] = "◆"
+            if 0 <= pos < width:
+                bar[pos] = "●"
+            bar_text = "".join(bar)
+
+            start_ts = self._timeline[0].get("ts") or "?"
+            end_ts = self._timeline[-1].get("ts") or "?"
+            cur_ts = self._timeline[cur].get("ts") or "?"
+            follow = "FOLLOW" if self._follow_latest else "SCRUB"
+            line = Text()
+            line.append(f"Timeline {follow} ", style="bold cyan" if self._follow_latest else "bold yellow")
+            line.append(start_ts, style="dim")
+            line.append(" [")
+            line.append(bar_text, style="cyan")
+            line.append("] ")
+            line.append(end_ts, style="dim")
+            line.append(f"  {cur + 1}/{total}", style="bold")
+            line.append(f" @ {cur_ts}", style="dim")
+            if self._timeline[cur].get("notable"):
+                line.append("  ◆ notable", style="gold1")
+            self.query_one("#timeline", Static).update(line)
+
+    def _jump_timeline(self, index: int) -> None:
+        if not self._timeline:
+            return
+        index = max(0, min(index, len(self._timeline) - 1))
+        self._timeline_cursor = index
+        self._follow_latest = False
+        log = self.query_one("#log", RichLog)
+        log.auto_scroll = False
+        target = self._timeline[index]
+        with contextlib.suppress(Exception):
+            # Scroll to the recorded line. A small offset keeps context visible.
+            y = max(0, int(target.get("line", 0)) - 1)
+            log.scroll_to(y=y, animate=False)
+        self._render_timeline(force=True)
+        self._set_status(
+            f"⏱ Timeline {index + 1}/{len(self._timeline)} @ {target.get('ts', '?')} · press f to follow latest"
+        )
+
+    def action_toggle_follow(self) -> None:
+        self._follow_latest = not self._follow_latest
+        log = self.query_one("#log", RichLog)
+        log.auto_scroll = self._follow_latest
+        if self._follow_latest and self._timeline:
+            self._timeline_cursor = len(self._timeline) - 1
+            with contextlib.suppress(Exception):
+                log.scroll_end(animate=False)
+        self._render_timeline(force=True)
+        state = "following latest messages" if self._follow_latest else "scrub mode (auto-scroll paused)"
+        self.notify(state, timeout=2)
+        if not self._ended:
+            self._set_status(self._live_status())
+
+    def action_timeline_prev(self) -> None:
+        if not self._timeline:
+            return
+        if self._timeline_cursor < 0:
+            self._timeline_cursor = len(self._timeline) - 1
+        self._jump_timeline(self._timeline_cursor - 1)
+
+    def action_timeline_next(self) -> None:
+        if not self._timeline:
+            return
+        if self._timeline_cursor < 0:
+            self._timeline_cursor = 0
+        if self._timeline_cursor >= len(self._timeline) - 1:
+            # At end: resume follow.
+            self._follow_latest = True
+            self._timeline_cursor = len(self._timeline) - 1
+            log = self.query_one("#log", RichLog)
+            log.auto_scroll = True
+            with contextlib.suppress(Exception):
+                log.scroll_end(animate=False)
+            self._render_timeline(force=True)
+            if not self._ended:
+                self._set_status(self._live_status())
+            return
+        self._jump_timeline(self._timeline_cursor + 1)
+
+    def action_timeline_home(self) -> None:
+        if self._timeline:
+            self._jump_timeline(0)
+
+    def action_timeline_end(self) -> None:
+        if not self._timeline:
+            return
+        self._follow_latest = True
+        self._timeline_cursor = len(self._timeline) - 1
+        log = self.query_one("#log", RichLog)
+        log.auto_scroll = True
+        with contextlib.suppress(Exception):
+            log.scroll_end(animate=False)
+        self._render_timeline(force=True)
+        if not self._ended:
+            self._set_status(self._live_status())
 
     # -- export menu ----------------------------------------------------------
 
@@ -688,4 +908,9 @@ class ChatcapApp(App):
 
     def action_clear(self) -> None:
         self.query_one("#log", RichLog).clear()
+        self._timeline.clear()
+        self._timeline_cursor = -1
+        self._follow_latest = True
+        self.query_one("#log", RichLog).auto_scroll = True
+        self._render_timeline(force=True)
         self.notify("Log cleared (messages are still being saved).", timeout=2)
