@@ -30,6 +30,7 @@ It works with live streams, stream replays (VODs), and regular video comment sec
 - 💬 **Full comment scraping** — `--comment` mode fetches all top-level comments *and* replies via `yt-dlp`.
 - 💎 **Rich message types** — Super Chats and memberships are detected and highlighted separately from plain text.
 - 🖥️ **Interactive TUI** — built with [Textual](https://github.com/Textualize/textual) and [Rich](https://github.com/Textualize/rich): per-user colors, live status bar, and a rolling log.
+- 🪟 **Windows GUI** — optional PySide6/PyQt6 desktop window (`chatcap --gui`, install with `pip install -e ".[gui]"`) with the same capture pipeline, export, watch mode, and analytics.
 - 💾 **Crash-safe saving** — JSON is written atomically (temp file + replace), throttled to about once per second, and force-saved on exit.
 - ⏱️ **Stream-relative timestamps** — live messages are stamped with elapsed stream time (`H:MM:SS`) plus a `video_offset_ms` value.
 - 🔁 **Resilient polling** — retries on transient errors with exponential backoff, de-duplicates messages by ID, refreshes continuation tokens when a live chat goes quiet, and re-syncs page/continuation state after repeated network hiccups.
@@ -119,6 +120,17 @@ SQLite captures are deduped by `message_id` and store the full original message 
 | `?` | Keyboard-help overlay |
 
 The TUI has a responsive two-pane layout: an info sidebar (video ID/URL, mode badge — including the detected `AUTO · <kind> → <mode>` result — totals for messages/users/likes/super chats/replies/memberships, a small activity bar chart, and live offline sentiment counts/average score) next to the scrolling message log, collapsing to a single column below ~100 columns wide. A timeline scrubber bar above the log tracks captured message positions (with notable markers for Super Chats/memberships/pinned comments) so you can pause follow mode and jump through the capture history. Batch captures show a horizontal strip of per-video status pills (`◌/●/✅/❌ <video_id> · <count>`) above the log in the same window.
+
+### Windows desktop GUI
+
+A dark-themed PyQt/PySide GUI is included for Windows users who prefer a window over the terminal:
+
+```powershell
+pip install -e ".[gui]"   # installs PySide6-Essentials (PyQt6 also works)
+chatcap --gui             # or: chatcap-gui  /  python -m chatcap.gui
+```
+
+It provides a URL field with Start/Stop, mode selection (auto/live/comments), JSON or SQLite output with a file browser, append/resume and keyword/user filters, a live scrolling chat log with a follow-latest toggle and log search, watch mode (polls a channel/live URL and captures automatically when it goes live), one-click export to JSON/CSV/MD/HTML, loading existing captures, and an analytics panel with a message-timeline chart, sentiment distribution, top users/words, most-liked comments, and notable moments.
 
 ## Output format
 

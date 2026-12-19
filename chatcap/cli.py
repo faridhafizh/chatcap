@@ -41,6 +41,12 @@ def _deduplicate_urls(urls: list[str]) -> list[str]:
 
 
 def main() -> None:
+    # ``chatcap --gui`` / ``chatcap gui`` — Windows desktop GUI (PySide6/PyQt6).
+    if "--gui" in sys.argv[1:] or (len(sys.argv) > 1 and sys.argv[1] == "gui"):
+        from .gui import main as gui_main
+
+        raise SystemExit(gui_main([a for a in sys.argv[2:] if a != "--gui"]))
+
     # ``chatcap analyze <file>`` — offline analytics, no capture needed.
     if len(sys.argv) > 1 and sys.argv[1] == "analyze":
         from .analytics import analyze_main

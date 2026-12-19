@@ -18,11 +18,15 @@ dependencies = [
 
 [project.scripts]
 chatcap = "chatcap.cli:main"
+chatcap-gui = "chatcap.gui:main"
 
 [project.optional-dependencies]
 # Optional offline sentiment engine (pure Python, ~125 kB wheel, no model
 # files). Without it, chatcap/sentiment.py uses its built-in ID/EN lexicon.
 ml = ["vaderSentiment>=3.3.2"]
+# Windows desktop GUI (chatcap/gui.py). PySide6-Essentials wheels are
+# prebuilt for Windows; PyQt6 also works if already installed.
+gui = ["PySide6-Essentials>=6.6"]
 test = ["pytest", "pytest-mock"]
 dev = [
     "black>=24.0",
