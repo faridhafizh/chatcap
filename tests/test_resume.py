@@ -2,11 +2,32 @@
 
 from __future__ import annotations
 
+import json
 import threading
 
 from chatcap.db import ChatDatabase
-from chatcap.storage import load_resume_state, save_resume_state
+from chatcap.storage import load_resume_state, save_json_atomic, save_resume_state
 from chatcap.streaming import ChatStreamer
+
+
+class TestAtomicJsonSave:
+    def test_list_input_writes_destination_and_leaves_no_temps(self, tmp_path):
+        out = tmp_path / "chat.json"
+        msgs = [{"message_id": "1", "comment": "hi"}]
+        save_json_atomic(msgs, str(out), indent=None)
+        assert json.loads(out.read_text(encoding="utf-8")) == msgs
+        # A second (pretty) save overwrites in place.
+        save_json_atomic(msgs + [{"message_id": "2"}], str(out))
+        assert len(json.loads(out.read_text(encoding="utf-8"))) == 2
+        assert list(tmp_path.glob("*.tmp")) == []
+
+    def test_iterable_input_and_stale_temp_sweep(self, tmp_path):
+        out = tmp_path / "chat.json"
+        stale = tmp_path / ".chat.json.deadbeef.tmp"
+        stale.write_text("partial", encoding="utf-8")
+        save_json_atomic(iter([{"a": 1}]), str(out), indent=None)
+        assert json.loads(out.read_text(encoding="utf-8")) == [{"a": 1}]
+        assert not stale.exists()
 
 
 class TestResumeStateStorage:
