@@ -202,6 +202,7 @@ class ChatcapApp(App):
         self._ended = False
         self._save_lock = threading.Lock()
         self._last_save = 0.0
+        self._save_interval = 1.0
         self._seen_ids: set[str] = set()
         # Sidebar statistics (updated in _handle, rendered on the UI thread).
         self._stat_likes = 0
@@ -438,18 +439,32 @@ class ChatcapApp(App):
             save_resume_state(self.output_file, state)
 
     def _save(self, force: bool = False) -> None:
-        """Persist pending data (throttled to once a second unless forced)."""
+        """Persist pending data unless forced.
+
+        Periodic saves are throttled to at least once a second, stretching
+        adaptively when a save itself takes longer (a JSON dump of a growing
+        buffer), so saving never monopolizes the worker thread. Periodic
+        JSON writes are compact; the final forced save is pretty-printed.
+        """
         now = time.monotonic()
-        if not force and now - self._last_save < 1.0:
+        if not force and now - self._last_save < self._save_interval:
             return
         with self._save_lock:
-            self._last_save = now
+            started = time.monotonic()
+            self._last_save = started
             if self.db is not None:
                 self.db.flush()
             else:
-                save_json_atomic(list(self.saved), self.output_file)
+                save_json_atomic(
+                    list(self.saved),
+                    self.output_file,
+                    indent=2 if force else None,
+                )
             with contextlib.suppress(Exception):
                 self._save_resume_state()
+            self._save_interval = min(
+                30.0, max(1.0, 2.0 * (time.monotonic() - started))
+            )
 
     def _handle(self, msg: dict) -> None:
         """Store, persist and display one message (called from the worker thread)."""
@@ -457,6 +472,9 @@ class ChatcapApp(App):
             raise _Stop
         if not self._filter(msg):
             return
+        # Classify outside the save lock so the lock only guards the
+        # list/set mutations, not a full lexicon scan per message.
+        classify_message(msg)
         mid = msg.get("message_id")
         with self._save_lock:
             if mid and mid in self._seen_ids:
@@ -465,7 +483,6 @@ class ChatcapApp(App):
                 self._seen_ids.add(mid)
             if self.db is None:
                 self.saved.append(msg)
-            classify_message(msg)
             self._accumulate_stats(msg)
         if self.db is not None:
             try:
@@ -705,19 +722,34 @@ class ChatcapApp(App):
             total = len(self._timeline)
             if total == 0:
                 self.query_one("#timeline", Static).update(
-                    Text("Timeline: waiting for messages…  (f follow, [/] jump)", style="dim")
+                    Text(
+                        "Timeline: waiting for messages…  (f follow, [/] jump)",
+                        style="dim",
+                    )
                 )
                 return
 
-            cur = self._timeline_cursor if 0 <= self._timeline_cursor < total else total - 1
+            cur = (
+                self._timeline_cursor
+                if 0 <= self._timeline_cursor < total
+                else total - 1
+            )
             cur = max(0, min(cur, total - 1))
-            pos = int(round((cur / max(1, total - 1)) * (width - 1))) if total > 1 else width - 1
+            pos = (
+                int(round((cur / max(1, total - 1)) * (width - 1)))
+                if total > 1
+                else width - 1
+            )
             bar = ["─"] * width
             # Mark notable points (superchat/membership/pinned).
             for idx, item in enumerate(self._timeline):
                 if not item.get("notable"):
                     continue
-                p = int(round((idx / max(1, total - 1)) * (width - 1))) if total > 1 else width - 1
+                p = (
+                    int(round((idx / max(1, total - 1)) * (width - 1)))
+                    if total > 1
+                    else width - 1
+                )
                 if 0 <= p < width:
                     bar[p] = "◆"
             if 0 <= pos < width:
@@ -729,7 +761,10 @@ class ChatcapApp(App):
             cur_ts = self._timeline[cur].get("ts") or "?"
             follow = "FOLLOW" if self._follow_latest else "SCRUB"
             line = Text()
-            line.append(f"Timeline {follow} ", style="bold cyan" if self._follow_latest else "bold yellow")
+            line.append(
+                f"Timeline {follow} ",
+                style="bold cyan" if self._follow_latest else "bold yellow",
+            )
             line.append(start_ts, style="dim")
             line.append(" [")
             line.append(bar_text, style="cyan")
@@ -768,7 +803,11 @@ class ChatcapApp(App):
             with contextlib.suppress(Exception):
                 log.scroll_end(animate=False)
         self._render_timeline(force=True)
-        state = "following latest messages" if self._follow_latest else "scrub mode (auto-scroll paused)"
+        state = (
+            "following latest messages"
+            if self._follow_latest
+            else "scrub mode (auto-scroll paused)"
+        )
         self.notify(state, timeout=2)
         if not self._ended:
             self._set_status(self._live_status())

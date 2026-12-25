@@ -174,6 +174,15 @@ NEGATIVE_EMOJI = ("😡", "😢", "👎", "💔", "😞", "😠", "🤬")
 
 _TOKEN_SPLIT = re.compile(r"[^a-z0-9]+")
 
+# Phrases sorted longest-first once, instead of re-sorting on every message.
+_PHRASES_SORTED = tuple(
+    sorted(
+        [(p, True) for p in POSITIVE_PHRASES] + [(p, False) for p in NEGATIVE_PHRASES],
+        key=lambda item: len(item[0]),
+        reverse=True,
+    )
+)
+
 _VADER_ANALYSER = None
 _VADER_TRIED = False
 
@@ -215,12 +224,7 @@ def _lexicon_scores(text: str) -> tuple[int, int, int, float]:
     neg = sum(text.count(emoji) for emoji in NEGATIVE_EMOJI)
 
     normalised = _normalise(text)
-    phrases = sorted(
-        [(p, True) for p in POSITIVE_PHRASES] + [(p, False) for p in NEGATIVE_PHRASES],
-        key=lambda item: len(item[0]),
-        reverse=True,
-    )
-    for phrase, is_positive in phrases:
+    for phrase, is_positive in _PHRASES_SORTED:
         hits = normalised.count(f" {phrase} ")
         if not hits:
             continue

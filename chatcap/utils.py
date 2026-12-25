@@ -1,6 +1,7 @@
 import hashlib
 import re
 from collections.abc import Callable
+from functools import lru_cache
 
 
 def make_filter(
@@ -72,7 +73,8 @@ def extract_video_id(url: str) -> str | None:
     return None
 
 
+@lru_cache(maxsize=4096)
 def user_color(name: str) -> str:
-    """Deterministically pick a colour for a username."""
+    """Deterministically pick a colour for a username (cached per name)."""
     h = int(hashlib.sha256(name.encode("utf-8")).hexdigest(), 16)
     return PALETTE[h % len(PALETTE)]

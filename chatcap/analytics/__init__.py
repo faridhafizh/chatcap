@@ -13,8 +13,13 @@ from __future__ import annotations
 
 from .cli import analyze_main  # noqa: F401
 from .constants import STOPWORDS  # noqa: F401
-from .core import analyze_file, analyze_messages  # noqa: F401
-from .loading import load_messages, load_messages_from_db  # noqa: F401
+from .core import analyze_db, analyze_file, analyze_messages  # noqa: F401
+from .loading import (  # noqa: F401
+    iter_message_entries,
+    iter_messages,
+    load_messages,
+    load_messages_from_db,
+)
 from .models import Analysis, LoadResult, UserStats  # noqa: F401
 from .moments import detect_moments  # noqa: F401
 from .rendering import (  # noqa: F401

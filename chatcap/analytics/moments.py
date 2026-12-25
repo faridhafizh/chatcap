@@ -70,10 +70,13 @@ def _norm_keywords(keywords: list[str] | None) -> set[str]:
     return {k.strip().lower() for k in source if k and k.strip()}
 
 
+_KEYWORD_TOKEN_RE = re.compile(r"[a-z0-9']+")
+
+
 def _keyword_hits(text: str, keywords: set[str]) -> int:
     if not text or not keywords:
         return 0
-    tokens = re.findall(r"[a-z0-9']+", text.lower())
+    tokens = _KEYWORD_TOKEN_RE.findall(text.lower())
     return sum(1 for t in tokens if t in keywords)
 
 
@@ -115,6 +118,45 @@ class Moment:
         }
 
 
+_UNSET = object()
+
+
+def message_anchor(msg: dict, keyword_set: set[str], off=_UNSET, dt=_UNSET, text=None):
+    """Compact per-message moment data, computed in the caller's single pass.
+
+    Returns ``(offset_ms|None, dt_ts|None, keyword_hits, is_super, score,
+    cand)`` where ``cand`` carries just the display fields needed for a
+    moment's top-messages list. This lets streaming analysis avoid retaining
+    (or re-scanning) the original message dicts.
+    """
+    if text is None:
+        text = _message_text(msg)
+    mtype = (msg.get("message_type") or "text").lower()
+    is_super = mtype in {"super_chat", "superchat"}
+    try:
+        likes = int(msg.get("like_count") or 0)
+    except (TypeError, ValueError):
+        likes = 0
+    if off is _UNSET:
+        off = _offset_ms(msg)
+    if dt is _UNSET:
+        dt = _parse_dt(msg) if off is None else None
+    cand = {
+        "timestamp": (msg.get("timestamp") or "").strip(),
+        "user": msg.get("user_display_name") or msg.get("author") or "Unknown",
+        "message_type": mtype,
+        "text": text[:160],
+    }
+    return (
+        off,
+        dt.timestamp() if dt is not None else None,
+        _keyword_hits(text, keyword_set),
+        is_super,
+        (1 if is_super else 0, likes, len(text)),
+        cand,
+    )
+
+
 def detect_moments(
     messages: list[dict],
     *,
@@ -136,40 +178,59 @@ def detect_moments(
         return []
 
     keyword_set = _norm_keywords(keywords)
-    bucket_ms = int(bucket_seconds * 1000)
-
-    # Build per-message anchors. Prefer video offsets; fall back to datetime.
-    anchors: list[tuple[int, dict]] = []
-    dt_points: list[tuple[float, dict]] = []
-    for msg in messages:
-        off = _offset_ms(msg)
-        if off is not None:
-            anchors.append((off, msg))
-            continue
-        dt = _parse_dt(msg)
-        if dt is not None:
-            dt_points.append((dt.timestamp(), msg))
-
-    kind = "offset"
-    if not anchors and dt_points:
+    rows = [message_anchor(m, keyword_set) for m in messages]
+    off_rows = [r for r in rows if r[0] is not None]
+    if off_rows:
+        anchors = [(r[0], r[2], r[3], r[4], r[5]) for r in off_rows]
+        kind = "offset"
+    else:
+        dt_rows = [r for r in rows if r[1] is not None]
+        if not dt_rows:
+            return []
+        base = min(r[1] for r in dt_rows)
+        anchors = [(int((r[1] - base) * 1000), r[2], r[3], r[4], r[5]) for r in dt_rows]
         kind = "datetime"
-        base = min(ts for ts, _ in dt_points)
-        anchors = [(int((ts - base) * 1000), msg) for ts, msg in dt_points]
-    elif not anchors:
+    return detect_moments_from_anchors(
+        anchors,
+        kind=kind,
+        bucket_seconds=bucket_seconds,
+        z_threshold=z_threshold,
+        min_messages=min_messages,
+        top_messages=top_messages,
+    )
+
+
+def detect_moments_from_anchors(
+    anchors: list[tuple],
+    *,
+    kind: str = "offset",
+    bucket_seconds: int = DEFAULT_BUCKET_SECONDS,
+    z_threshold: float = DEFAULT_Z_THRESHOLD,
+    min_messages: int = DEFAULT_MIN_MESSAGES,
+    top_messages: int = 3,
+) -> list[dict]:
+    """Detect notable moments from pre-computed ``message_anchor`` rows.
+
+    Each anchor is ``(anchor_ms, keyword_hits, is_super, score, cand)``.
+    """
+    if bucket_seconds <= 0:
+        raise ValueError("bucket_seconds must be > 0")
+    if not anchors:
         return []
 
-    start_ms = min(off for off, _ in anchors)
-    end_ms = max(off for off, _ in anchors)
+    bucket_ms = int(bucket_seconds * 1000)
+    start_ms = min(a[0] for a in anchors)
+    end_ms = max(a[0] for a in anchors)
     # Align to bucket boundary for stable, human-friendly labels.
     anchor_ms = (start_ms // bucket_ms) * bucket_ms
     span_ms = max(end_ms - anchor_ms, 0)
     n_buckets = int(span_ms // bucket_ms) + 1
 
-    buckets: list[list[dict]] = [[] for _ in range(n_buckets)]
-    for off, msg in anchors:
-        idx = int((off - anchor_ms) // bucket_ms)
+    buckets: list[list[tuple]] = [[] for _ in range(n_buckets)]
+    for anchor in anchors:
+        idx = int((anchor[0] - anchor_ms) // bucket_ms)
         idx = min(max(idx, 0), n_buckets - 1)
-        buckets[idx].append(msg)
+        buckets[idx].append(anchor)
 
     counts = [len(b) for b in buckets]
     total = sum(counts)
@@ -192,12 +253,8 @@ def detect_moments(
         z = (count - mean) / std if std > 0 else (1.0 if count > mean else 0.0)
         msgs_per_min = count * (60.0 / bucket_seconds)
 
-        super_chats = sum(
-            1
-            for m in bucket
-            if (m.get("message_type") or "").lower() in {"super_chat", "superchat"}
-        )
-        hits = sum(_keyword_hits(_message_text(m), keyword_set) for m in bucket)
+        super_chats = sum(1 for a in bucket if a[3])
+        hits = sum(a[1] for a in bucket)
 
         triggers: list[str] = []
         is_spike = count >= min_messages and (
@@ -212,27 +269,17 @@ def detect_moments(
         if not triggers:
             continue
 
-        # Pick representative messages: super chats first, then longer messages.
-        def _msg_score(m: dict) -> tuple:
-            mtype = (m.get("message_type") or "").lower()
-            is_paid = 1 if mtype in {"super_chat", "superchat"} else 0
-            try:
-                likes = int(m.get("like_count") or 0)
-            except (TypeError, ValueError):
-                likes = 0
-            return (is_paid, likes, len(_message_text(m)))
-
+        # Representative messages: super chats first, then longer messages
+        # (score and display fields were captured in the anchor).
         top = []
-        for m in sorted(bucket, key=_msg_score, reverse=True)[:top_messages]:
+        for a in sorted(bucket, key=lambda a: a[3], reverse=True)[:top_messages]:
+            cand = a[4]
             top.append(
                 {
-                    "timestamp": (m.get("timestamp") or "").strip()
-                    or _fmt_hms(bucket_start_ms // 1000),
-                    "user": (
-                        m.get("user_display_name") or m.get("author") or "Unknown"
-                    ),
-                    "message_type": (m.get("message_type") or "text").lower(),
-                    "text": _message_text(m)[:160],
+                    "timestamp": cand["timestamp"] or _fmt_hms(bucket_start_ms // 1000),
+                    "user": cand["user"],
+                    "message_type": cand["message_type"],
+                    "text": cand["text"],
                 }
             )
 

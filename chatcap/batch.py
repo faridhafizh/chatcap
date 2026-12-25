@@ -43,7 +43,9 @@ class BatchProcessor:
         self.keywords = keywords
         self.users = users
         self.append = append
-        self.max_workers = max_workers or (os.cpu_count() or 4)
+        # Cap default workers: each worker may spawn a yt-dlp subprocess
+        # (~100 MB+), so core-count parallelism oversubscribes memory.
+        self.max_workers = max_workers or min(os.cpu_count() or 4, 4)
 
         # Output setup: SQLite replaces JSON when --db is given.
         self.db_path = db_path
@@ -61,6 +63,7 @@ class BatchProcessor:
         self._stop = threading.Event()
         self._save_lock = threading.Lock()
         self._last_save = 0.0
+        self._save_interval = 1.0
         self._seen_ids: set[str] = set()
         self._filter = make_filter(keywords, users)
         self._saved: list[dict] = []
@@ -142,18 +145,30 @@ class BatchProcessor:
             save_resume_state(self.output_file, {"videos": videos})
 
     def _save(self, force: bool = False) -> None:
-        """Persist pending data (throttled to once a second unless forced)."""
+        """Persist pending data unless forced.
+
+        Periodic saves are throttled to at least once a second, stretching
+        adaptively when a save itself takes longer (a JSON dump of a growing
+        buffer), so saving never monopolizes a worker thread. Periodic JSON
+        writes are compact; the final forced save is pretty-printed.
+        """
         now = time.monotonic()
-        if not force and now - self._last_save < 1.0:
+        if not force and now - self._last_save < self._save_interval:
             return
         with self._save_lock:
-            self._last_save = now
+            started = time.monotonic()
+            self._last_save = started
             if self.db is not None:
                 self.db.flush()
             else:
-                save_json_atomic(list(self._saved), self.output_file)
+                save_json_atomic(
+                    list(self._saved), self.output_file, indent=2 if force else None
+                )
             with contextlib.suppress(Exception):
                 self._save_resume_states()
+            self._save_interval = min(
+                30.0, max(1.0, 2.0 * (time.monotonic() - started))
+            )
 
     def _handle_message(self, url: str, msg: dict) -> None:
         """Store, persist and display one message from a worker."""
@@ -161,6 +176,9 @@ class BatchProcessor:
             raise _Stop
         if not self._filter(msg):
             return
+        # Classify outside the save lock: workers then don't serialize on
+        # another worker's lexicon scan while holding the shared lock.
+        classify_message(msg)
         mid = msg.get("message_id")
         with self._save_lock:
             if mid and mid in self._seen_ids:
@@ -169,7 +187,6 @@ class BatchProcessor:
                 self._seen_ids.add(mid)
             if self.db is None:
                 self._saved.append(msg)
-            classify_message(msg)
             self._count += 1
             self._url_status[url]["count"] = self._url_status[url].get("count", 0) + 1
         if self.db is not None:

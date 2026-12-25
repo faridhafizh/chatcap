@@ -6,8 +6,7 @@ import argparse
 import json
 import sys
 
-from .core import analyze_file, analyze_messages
-from .loading import load_messages_from_db
+from .core import analyze_db, analyze_file
 from .rendering import print_tables, write_json, write_markdown
 
 
@@ -90,15 +89,11 @@ def analyze_main(argv: list[str] | None = None) -> int:
 
         moments_bucket_seconds = _parse_bucket(args.moment_bucket)
         if args.db_path:
-            res = load_messages_from_db(args.db_path, args.video_id)
-            a = analyze_messages(
-                res.messages,
+            a = analyze_db(
+                args.db_path,
+                args.video_id,
                 top=args.top,
                 bucket_spec=args.bucket,
-                skipped=res.skipped,
-                total_in_file=res.total_in_file,
-                file_path=args.db_path,
-                has_likes=res.has_likes,
                 moments_bucket_seconds=moments_bucket_seconds,
                 moments_keywords=args.moment_keyword,
             )

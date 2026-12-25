@@ -235,26 +235,33 @@ class ChatDatabase:
                 cur = self._conn.execute("SELECT COUNT(*) FROM messages")
             return int(cur.fetchone()[0])
 
-    def load_messages(self, video_id: str | None = None) -> list[dict]:
-        """Return the original message dicts, oldest first."""
+    def iter_messages(self, video_id: str | None = None):
+        """Yield original message dicts, oldest first, one row at a time."""
         sql = "SELECT raw_json FROM messages"
         params: tuple = ()
         if video_id:
             sql += " WHERE video_id = ?"
             params = (video_id,)
         sql += " ORDER BY id"
-        with self._lock:
-            rows = self._conn.execute(sql, params).fetchall()
+        self._lock.acquire()
+        cur = None
+        try:
+            cur = self._conn.execute(sql, params)
+            for (raw,) in cur:
+                try:
+                    entry = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(entry, dict):
+                    yield entry
+        finally:
+            if cur is not None:
+                cur.close()
+            self._lock.release()
 
-        messages: list[dict] = []
-        for (raw,) in rows:
-            try:
-                entry = json.loads(raw)
-            except (TypeError, ValueError):
-                continue
-            if isinstance(entry, dict):
-                messages.append(entry)
-        return messages
+    def load_messages(self, video_id: str | None = None) -> list[dict]:
+        """Return the original message dicts, oldest first."""
+        return list(self.iter_messages(video_id))
 
     def video_summaries(self) -> list[dict]:
         """Per-video row counts and time ranges, busiest first."""

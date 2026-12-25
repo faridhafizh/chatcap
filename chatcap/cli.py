@@ -71,20 +71,21 @@ def main() -> None:
         export_parser.add_argument("-o", "--output")
         export_parser.add_argument("--anonymize", action="store_true")
         export_args = export_parser.parse_args(sys.argv[2:])
-        import json
         from pathlib import Path
 
-        from .exporters import anonymize_messages, export_messages
+        from .analytics.loading import iter_messages
+        from .exporters import export_messages, iter_anonymized
 
-        messages = json.loads(Path(export_args.file).read_text(encoding="utf-8"))
-        if not isinstance(messages, list):
-            export_parser.error("input must be a JSON array")
+        messages = iter_messages(export_args.file)
         if export_args.anonymize:
-            messages = anonymize_messages(messages)
+            messages = iter_anonymized(messages)
         output = export_args.output or str(
             Path(export_args.file).with_suffix(f".{export_args.format}")
         )
-        export_messages(messages, output, export_args.format)
+        try:
+            export_messages(messages, output, export_args.format)
+        except ValueError as e:
+            export_parser.error(str(e))
         print(output)
         return
 

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import contextlib
+import bisect
 from collections import Counter
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -16,34 +17,58 @@ from .helpers import (
     _timestamp_label,
     _user_key,
 )
-from .loading import load_messages
+from .loading import iter_message_entries, iter_messages_from_db
 from .models import Analysis, UserStats
-from .moments import DEFAULT_BUCKET_SECONDS, detect_moments
+from .moments import (
+    DEFAULT_BUCKET_SECONDS,
+    _norm_keywords,
+    detect_moments_from_anchors,
+    message_anchor,
+)
 from .text import tokenize_words
 
 
 def analyze_messages(
-    messages: list[dict],
+    messages: Iterable[dict],
     *,
     top: int = 10,
     bucket_spec: str | None = None,
     skipped: int = 0,
     total_in_file: int | None = None,
     file_path: str = "",
-    has_likes: bool = False,
+    has_likes: bool | None = False,
     moments_bucket_seconds: int = DEFAULT_BUCKET_SECONDS,
     moments_keywords: list[str] | None = None,
 ) -> Analysis:
-    """Run all six metrics over loaded messages. Pure function (no I/O)."""
-    if total_in_file is None:
-        total_in_file = len(messages) + skipped
-    a = Analysis(skipped=skipped, total_in_file=total_in_file, file_path=file_path)
+    """Run all metrics over ``messages`` in a single streaming pass.
 
-    n = len(messages)
+    ``messages`` may be a list or any one-shot iterable (e.g. the streaming
+    loaders): word/emoji counts, most-liked, timeline anchors and moment
+    data are all accumulated during the one iteration, so callers never need
+    to materialize the whole capture. Non-dict entries are counted as
+    skipped. ``has_likes=None`` auto-detects like data during the pass
+    (presence of a ``like_count`` key, or comment mode).
+    """
+    a = Analysis(skipped=skipped, total_in_file=total_in_file or 0, file_path=file_path)
+
+    n = 0
+    seq = 0
+    saw_like_key = False
+    saw_comment = False
     type_counter: Counter = Counter()
     word_counter: Counter = Counter()
     emoji_counter: Counter = Counter()
     user_map: dict[tuple[str, str], UserStats] = {}
+
+    # Bounded most-liked selection (sorted keys mirror the old final sort:
+    # likes desc, user asc, original order for ties).
+    liked_keys: list[tuple] = []
+    liked_vals: list[dict] = []
+    liked_total = 0
+
+    # Compact moment rows for the post-pass bucketing.
+    keyword_set = _norm_keywords(moments_keywords)
+    moment_rows: list[tuple] = []
 
     # Per-message anchors for timeline fallback
     offsets: list[int] = []
@@ -51,8 +76,18 @@ def analyze_messages(
     dated_flags: list[bool] = []
 
     for msg in messages:
+        if not isinstance(msg, dict):
+            skipped += 1
+            a.skipped = skipped
+            continue
+        seq += 1
+        if "like_count" in msg:
+            saw_like_key = True
         mtype = (msg.get("message_type") or "text").lower()
+        if mtype == "comment":
+            saw_comment = True
         type_counter[mtype] += 1
+        n += 1
 
         name, handle, uid = _user_key(msg)
         key = (uid or handle or name, name)  # uid is most stable
@@ -62,8 +97,11 @@ def analyze_messages(
             user_map[key] = stats
         stats.messages += 1
         stats.types[mtype] += 1
-        with contextlib.suppress(TypeError, ValueError):
-            stats.likes_received += int(msg.get("like_count") or 0)
+        try:
+            like_count = int(msg.get("like_count") or 0)
+        except (TypeError, ValueError):
+            like_count = 0
+        stats.likes_received += like_count
 
         text = _message_text(msg)
         stats.chars += len(text)
@@ -86,6 +124,35 @@ def analyze_messages(
                 stats.last_label = _timestamp_label(msg)
         if off is not None:
             offsets.append(off)
+
+        # Most-liked candidates (bounded to top-N during the pass).
+        if like_count > 0:
+            liked_total += 1
+            if top > 0:
+                cand_key = (-like_count, name.lower(), seq)
+                pos = bisect.bisect_right(liked_keys, cand_key)
+                liked_keys.insert(pos, cand_key)
+                liked_vals.insert(
+                    pos,
+                    {
+                        "like_count": like_count,
+                        "user": name,
+                        "handle": handle,
+                        "timestamp": _timestamp_label(msg),
+                        "text": text[:120],
+                        "message_type": mtype,
+                    },
+                )
+                if len(liked_vals) > top:
+                    liked_keys.pop()
+                    liked_vals.pop()
+
+        moment_rows.append(message_anchor(msg, keyword_set, off, dt, text))
+
+    if total_in_file is None:
+        total_in_file = n + skipped
+        a.total_in_file = total_in_file
+    eff_has_likes = (saw_like_key or saw_comment) if has_likes is None else has_likes
 
     # ---- summary -------------------------------------------------------
     date_range = ""
@@ -112,7 +179,7 @@ def analyze_messages(
             round(duration_seconds, 1) if duration_seconds is not None else None
         ),
         "avg_messages_per_minute": avg_per_min,
-        "has_likes": has_likes,
+        "has_likes": eff_has_likes,
     }
 
     # ---- 1. Most Active Users ------------------------------------------
@@ -142,35 +209,16 @@ def analyze_messages(
         for i, (e, c) in enumerate(emoji_counter.most_common(top))
     ]
 
-    # ---- 3. Most Liked Comments -----------------------------------------
-    a.most_liked_available = has_likes
-    if has_likes:
-        liked = []
-        for msg in messages:
-            try:
-                lc = int(msg.get("like_count") or 0)
-            except (TypeError, ValueError):
-                lc = 0
-            if lc > 0:
-                name, handle, _uid = _user_key(msg)
-                liked.append(
-                    {
-                        "like_count": lc,
-                        "user": name,
-                        "handle": handle,
-                        "timestamp": _timestamp_label(msg),
-                        "text": _message_text(msg)[:120],
-                        "message_type": (msg.get("message_type") or "text").lower(),
-                    }
-                )
-        liked.sort(key=lambda x: (-x["like_count"], x["user"].lower()))
-        a.most_liked = liked[:top]
-        if not liked:
+    # ---- 3. Most Liked Comments (collected during the single pass) -------
+    a.most_liked_available = eff_has_likes
+    if eff_has_likes:
+        a.most_liked = liked_vals
+        if liked_total == 0:
             a.most_liked_note = "Has like_count field but no positive likes found."
-        elif len(liked) <= top:
+        elif liked_total <= top:
             a.most_liked_note = ""
         else:
-            a.most_liked_note = f"Top {top} of {len(liked)} liked messages."
+            a.most_liked_note = f"Top {top} of {liked_total} liked messages."
     else:
         a.most_liked = []
         a.most_liked_note = (
@@ -323,12 +371,28 @@ def analyze_messages(
         for i, u in enumerate(ranked[:top])
     ]
 
-    # ---- 7. Notable moments -----------------------------------------------
+    # ---- 7. Notable moments (from anchors collected in the pass) ---------
     try:
-        moments = detect_moments(
-            messages,
+        if moments_bucket_seconds <= 0:
+            raise ValueError("bucket_seconds must be > 0")
+        off_rows = [r for r in moment_rows if r[0] is not None]
+        if off_rows:
+            anchors = [(r[0], r[2], r[3], r[4], r[5]) for r in off_rows]
+            kind = "offset"
+        else:
+            dt_rows = [r for r in moment_rows if r[1] is not None]
+            if dt_rows:
+                base = min(r[1] for r in dt_rows)
+                anchors = [
+                    (int((r[1] - base) * 1000), r[2], r[3], r[4], r[5]) for r in dt_rows
+                ]
+                kind = "datetime"
+            else:
+                anchors, kind = [], "offset"
+        moments = detect_moments_from_anchors(
+            anchors,
+            kind=kind,
             bucket_seconds=moments_bucket_seconds,
-            keywords=moments_keywords,
             top_messages=3,
         )
     except ValueError as e:
@@ -355,15 +419,33 @@ def analyze_file(
     moments_bucket_seconds: int = DEFAULT_BUCKET_SECONDS,
     moments_keywords: list[str] | None = None,
 ) -> Analysis:
-    res = load_messages(path)
     return analyze_messages(
-        res.messages,
+        iter_message_entries(path),
         top=top,
         bucket_spec=bucket_spec,
-        skipped=res.skipped,
-        total_in_file=res.total_in_file,
         file_path=str(path),
-        has_likes=res.has_likes,
+        has_likes=None,
+        moments_bucket_seconds=moments_bucket_seconds,
+        moments_keywords=moments_keywords,
+    )
+
+
+def analyze_db(
+    path: str | Path,
+    video_id: str | None = None,
+    *,
+    top: int = 10,
+    bucket_spec: str | None = None,
+    moments_bucket_seconds: int = DEFAULT_BUCKET_SECONDS,
+    moments_keywords: list[str] | None = None,
+) -> Analysis:
+    """Analyze a ``--db`` capture, streaming rows from SQLite."""
+    return analyze_messages(
+        iter_messages_from_db(path, video_id),
+        top=top,
+        bucket_spec=bucket_spec,
+        file_path=str(path),
+        has_likes=None,
         moments_bucket_seconds=moments_bucket_seconds,
         moments_keywords=moments_keywords,
     )

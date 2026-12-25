@@ -145,6 +145,7 @@ class CaptureWorker(QObject):
         self._seen_ids: set[str] = set()
         self._save_lock = threading.Lock()
         self._last_save = 0.0
+        self._save_interval = 1.0
         self._db: ChatDatabase | None = None
         self._streamer: ChatStreamer | None = None
         self._resume_state: dict | None = None
@@ -167,22 +168,33 @@ class CaptureWorker(QObject):
                 save_resume_state(self.config["output_path"], state)
 
     def _save(self, force: bool = False) -> None:
+        # Periodic saves: throttled ~1s, stretching adaptively when a save
+        # itself takes longer; compact JSON periodically, pretty on force.
         now = time.monotonic()
-        if not force and now - self._last_save < 1.0:
+        if not force and now - self._last_save < self._save_interval:
             return
         with self._save_lock:
-            self._last_save = now
+            started = time.monotonic()
+            self._last_save = started
             if self._db is not None:
                 self._db.flush()
             else:
-                save_json_atomic(list(self.saved), self.config["output_path"])
+                save_json_atomic(
+                    list(self.saved),
+                    self.config["output_path"],
+                    indent=2 if force else None,
+                )
             self._save_resume_state()
+            self._save_interval = min(
+                30.0, max(1.0, 2.0 * (time.monotonic() - started))
+            )
 
     def _handle(self, msg: dict) -> None:
         if self.stop_event.is_set():
             raise _Stop
         if not self._filter(msg):
             return
+        classify_message(msg)
         mid = msg.get("message_id")
         with self._save_lock:
             if mid and mid in self._seen_ids:
@@ -191,7 +203,6 @@ class CaptureWorker(QObject):
                 self._seen_ids.add(mid)
             if self._db is None:
                 self.saved.append(msg)
-            classify_message(msg)
         if self._db is not None:
             try:
                 self._db.insert(msg, video_id=self._video_id)
@@ -516,6 +527,9 @@ class ChatcapWindow(QMainWindow):
         # --- body: log + analytics tabs ---------------------------------
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.log_edit = QTextEdit()
+        # Cap retained blocks so a long capture can't grow the document
+        # (and its reflow cost) without bound; mirrors the TUI RichLog cap.
+        self.log_edit.document().setMaximumBlockCount(5000)
         self.log_edit.setReadOnly(True)
         self.log_edit.setFont(QFont("Consolas", 10))
         splitter.addWidget(self.log_edit)

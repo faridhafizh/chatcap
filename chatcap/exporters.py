@@ -7,6 +7,7 @@ import hashlib
 import html
 import json
 import re
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 CSV_COLUMNS = [
@@ -34,14 +35,13 @@ _REDACT_RE = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|https?://\S+|www\.\S+")
 _MENTION_RE = re.compile(r"@[\w_]+")
 
 
-def anonymize_messages(
-    messages: list[dict],
+def iter_anonymized(
+    messages: Iterable[dict],
     salt: str = "chatcap",
     scrub_text: bool = True,
-) -> list[dict]:
-    """Replace real identities with stable pseudonyms and scrub contact data."""
+) -> Iterator[dict]:
+    """Yield anonymized copies of ``messages`` one at a time (streaming)."""
     identities: dict[str, int] = {}
-    result: list[dict] = []
 
     for message in messages:
         key = str(
@@ -69,12 +69,19 @@ def anonymize_messages(
             text = _REDACT_RE.sub("[redacted]", text)
             copy["comment"] = _MENTION_RE.sub("[mention]", text)
 
-        result.append(copy)
-
-    return result
+        yield copy
 
 
-def _export_csv(messages: list[dict], path: Path) -> None:
+def anonymize_messages(
+    messages: Iterable[dict],
+    salt: str = "chatcap",
+    scrub_text: bool = True,
+) -> list[dict]:
+    """Replace real identities with stable pseudonyms and scrub contact data."""
+    return list(iter_anonymized(messages, salt=salt, scrub_text=scrub_text))
+
+
+def _export_csv(messages: Iterable[dict], path: Path) -> None:
     with path.open("w", encoding="utf-8-sig", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=CSV_COLUMNS)
         writer.writeheader()
@@ -90,55 +97,66 @@ def _export_csv(messages: list[dict], path: Path) -> None:
             writer.writerow(row)
 
 
-def _export_markdown(messages: list[dict], path: Path) -> None:
-    rows = [
-        "# Chatcap messages",
-        "",
-        "| Time | User | Type | Message |",
-        "|---|---|---|---|",
-    ]
-    for msg in messages:
-        text = str(msg.get("comment") or msg.get("message") or "")
-        text = text.replace("|", "\\|")
-        when = msg.get("timestamp") or msg.get("datetime", "")
-        user = msg.get("user_display_name", "")
-        kind = msg.get("message_type", "text")
-        rows.append(f"| {when} | {user} | {kind} | {text} |")
-    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
-
-
-def _export_html(messages: list[dict], path: Path) -> None:
-    rows = []
-    for msg in messages:
-        when = html.escape(str(msg.get("timestamp") or msg.get("datetime") or ""))
-        user = html.escape(str(msg.get("user_display_name") or ""))
-        kind = html.escape(str(msg.get("message_type") or "text"))
-        text = html.escape(str(msg.get("comment") or msg.get("message") or ""))
-        rows.append(
-            f"<tr><td>{when}</td><td>{user}</td>" f"<td>{kind}</td><td>{text}</td></tr>"
+def _export_markdown(messages: Iterable[dict], path: Path) -> None:
+    with path.open("w", encoding="utf-8") as fh:
+        fh.write(
+            "# Chatcap messages\n\n| Time | User | Type | Message |\n|---|---|---|---|\n"
         )
-
-    document = (
-        "<!doctype html><meta charset=utf-8><title>Chatcap export</title>"
-        "<style>body{font:14px system-ui;margin:2rem}"
-        "table{border-collapse:collapse;width:100%}"
-        "td,th{padding:.4rem;border-bottom:1px solid #ddd;text-align:left}"
-        "</style><h1>Chatcap messages</h1>"
-        "<table><tr><th>Time</th><th>User</th><th>Type</th>"
-        "<th>Message</th></tr>" + "".join(rows) + "</table>"
-    )
-    path.write_text(document, encoding="utf-8")
+        for msg in messages:
+            text = str(msg.get("comment") or msg.get("message") or "")
+            text = text.replace("|", "\\|")
+            when = msg.get("timestamp") or msg.get("datetime", "")
+            user = msg.get("user_display_name", "")
+            kind = msg.get("message_type", "text")
+            fh.write(f"| {when} | {user} | {kind} | {text} |\n")
 
 
-def export_messages(messages: list[dict], path: str | Path, fmt: str) -> Path:
-    """Write ``messages`` to ``path`` in the requested format."""
+def _export_html(messages: Iterable[dict], path: Path) -> None:
+    with path.open("w", encoding="utf-8") as fh:
+        fh.write(
+            "<!doctype html><meta charset=utf-8><title>Chatcap export</title>"
+            "<style>body{font:14px system-ui;margin:2rem}"
+            "table{border-collapse:collapse;width:100%}"
+            "td,th{padding:.4rem;border-bottom:1px solid #ddd;text-align:left}"
+            "</style><h1>Chatcap messages</h1>"
+            "<table><tr><th>Time</th><th>User</th><th>Type</th>"
+            "<th>Message</th></tr>"
+        )
+        for msg in messages:
+            when = html.escape(str(msg.get("timestamp") or msg.get("datetime") or ""))
+            user = html.escape(str(msg.get("user_display_name") or ""))
+            kind = html.escape(str(msg.get("message_type") or "text"))
+            text = html.escape(str(msg.get("comment") or msg.get("message") or ""))
+            fh.write(
+                f"<tr><td>{when}</td><td>{user}</td>"
+                f"<td>{kind}</td><td>{text}</td></tr>"
+            )
+        fh.write("</table>")
+
+
+def _export_json(messages: Iterable[dict], path: Path) -> None:
+    """Write a JSON array; streams per item unless given a list (C fast path)."""
+    with path.open("w", encoding="utf-8") as fh:
+        if isinstance(messages, list):
+            json.dump(messages, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+            return
+        fh.write("[")
+        count = 0
+        for msg in messages:
+            chunk = json.dumps(msg, ensure_ascii=False, indent=2).replace("\n", "\n  ")
+            fh.write(",\n  " if count else "\n  ")
+            fh.write(chunk)
+            count += 1
+        fh.write("\n]\n" if count else "]\n")
+
+
+def export_messages(messages: Iterable[dict], path: str | Path, fmt: str) -> Path:
+    """Write ``messages`` (any iterable) to ``path`` in the requested format."""
     path = Path(path)
 
     if fmt == "json":
-        path.write_text(
-            json.dumps(messages, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        _export_json(messages, path)
     elif fmt == "csv":
         _export_csv(messages, path)
     elif fmt == "md":

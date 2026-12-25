@@ -65,14 +65,6 @@ def _cmd_list(args: argparse.Namespace) -> int:
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
-    with ChatDatabase(args.path, create=False) as db:
-        messages = db.load_messages(args.video_id)
-
-    if args.anonymize:
-        from .exporters import anonymize_messages
-
-        messages = anonymize_messages(messages)
-
     if args.output:
         output = args.output
     else:
@@ -80,8 +72,24 @@ def _cmd_export(args: argparse.Namespace) -> int:
         suffix = f"-{args.video_id}" if args.video_id else "-export"
         output = str(stem) + suffix + ".json"
 
-    save_json_atomic(messages, output)
-    print(f"Wrote {len(messages)} messages → {output}")
+    # Stream rows from SQLite (optionally anonymized) into the JSON writer,
+    # counting as we go, instead of materializing the whole capture.
+    count = 0
+
+    def _counted(source):
+        nonlocal count
+        for msg in source:
+            count += 1
+            yield msg
+
+    with ChatDatabase(args.path, create=False) as db:
+        messages = db.iter_messages(args.video_id)
+        if args.anonymize:
+            from .exporters import iter_anonymized
+
+            messages = iter_anonymized(messages)
+        save_json_atomic(_counted(messages), output)
+    print(f"Wrote {count} messages → {output}")
     return 0
 
 

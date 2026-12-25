@@ -20,13 +20,13 @@ def tokenize_words(text: str) -> tuple[list[str], list[str]]:
     # Keep multi-char emoji sequences together; simple findall is fine here.
     cleaned = _URL_RE.sub(" ", text)
     cleaned = _MENTION_RE.sub(" ", cleaned)
-    # Remove emoji so they don't pollute word tokens.
-    cleaned = _EMOJI_RE.sub(" ", cleaned)
+    # One punctuation pass also removes emoji (they are non-word characters),
+    # replacing the old separate emoji-sub pass over the whole text.
     cleaned = _PUNCT_RE.sub(" ", cleaned)
     words = []
+    stopwords = STOPWORDS
     for tok in cleaned.lower().split():
-        tok = tok.strip()
-        if len(tok) < 3 or tok in STOPWORDS:
+        if len(tok) < 3 or tok in stopwords:
             continue
         words.append(tok)
     return words, emojis
