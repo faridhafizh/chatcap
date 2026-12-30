@@ -14,6 +14,56 @@ from chatcap import __version__, cli
 from chatcap.lifecycle import commands, extension_assets, paths, remote, runtime
 
 
+def test_windows_helper_quotes_native_arguments(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(runtime, "update_log_path", lambda: tmp_path / "update.log")
+    helper = runtime._write_windows_helper(
+        [[r"C:\Program Files\uv.exe", "tool", "uninstall", "chatcap"]], wait_pid=123
+    )
+    script = helper.read_text(encoding="utf-8")
+    assert "& 'C:\\Program Files\\uv.exe' 'tool' 'uninstall' 'chatcap'" in script
+    assert "if ($LASTEXITCODE -ne 0)" in script
+
+
+def test_uv_uninstall_interactive_capture_selection(tmp_path, monkeypatch):
+    capture = tmp_path / "capture.json"
+    capture.write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(
+        paths, "detect_method", lambda: (paths.METHOD_UV_TOOL, None, {})
+    )
+    monkeypatch.setattr(commands.sys.stdin, "isatty", lambda: True)
+    answers = iter([True, False, True, True])
+    monkeypatch.setattr(commands, "_confirm", lambda *a, **kw: next(answers))
+    entries = iter([str(capture), ""])
+    monkeypatch.setattr("builtins.input", lambda *a: next(entries))
+    calls = []
+    monkeypatch.setattr(
+        commands,
+        "_uninstall_uv_tool",
+        lambda receipt, *, purge: calls.append(purge) or 0,
+    )
+    assert commands.uninstall_main([]) == 0
+    assert calls == [False]
+    assert not capture.exists()
+
+
+def test_uv_uninstall_cancel_keeps_capture(tmp_path, monkeypatch):
+    capture = tmp_path / "capture.json"
+    capture.write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(
+        paths, "detect_method", lambda: (paths.METHOD_UV_TOOL, None, {})
+    )
+    monkeypatch.setattr(commands.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(commands, "_confirm", lambda *a, **kw: False)
+    monkeypatch.setattr(
+        commands,
+        "_uninstall_uv_tool",
+        lambda *a, **kw: pytest.fail("unexpected uninstall"),
+    )
+    assert commands.uninstall_main([]) == 0
+    assert capture.exists()
+
+
 # --------------------------------------------------------------------------- #
 # Versions / remote helpers
 # --------------------------------------------------------------------------- #

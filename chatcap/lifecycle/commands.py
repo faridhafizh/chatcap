@@ -417,7 +417,7 @@ def _remove_dir_command(path: Path) -> list[str]:
             "powershell.exe",
             "-NoProfile",
             "-Command",
-            f"Remove-Item -Recurse -Force '{target}' -ErrorAction SilentlyContinue",
+            f"Remove-Item -LiteralPath '{target}' -Recurse -Force -ErrorAction SilentlyContinue",
         ]
     return ["rm", "-rf", str(path)]
 
@@ -426,8 +426,8 @@ def uninstall_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="chatcap uninstall",
         description=(
-            "Remove the Chatcap installation. Capture files (JSON/SQLite) in "
-            "your folders are never touched."
+            "Remove the Chatcap installation. Script installs prompt for the extension "
+            "and optional capture files in an interactive terminal."
         ),
     )
     parser.add_argument(
@@ -436,7 +436,7 @@ def uninstall_main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--purge",
         action="store_true",
-        help="Also remove downloaded extension/cache/log files in the user config directory.",
+        help="Also remove the managed extension (and package-specific data where applicable).",
     )
     args = parser.parse_args(argv or [])
 
@@ -455,8 +455,53 @@ def uninstall_main(argv: list[str] | None = None) -> int:
         _info("Cancelled.")
         return 0
 
+    capture_files: list[Path] = []
+    if method == paths.METHOD_UV_TOOL and not args.yes and sys.stdin.isatty():
+        if not args.purge:
+            args.purge = _confirm(
+                "Also remove the managed Chatcap browser extension?",
+                assume_yes=False,
+            )
+        if _confirm("Select saved capture files to delete?", assume_yes=False):
+            _info(
+                "Enter one JSON, SQLite or DB capture path per line. Enter a blank line to finish."
+            )
+            while True:
+                try:
+                    value = input("Capture path: ").strip().strip('"')
+                except (EOFError, KeyboardInterrupt):
+                    _info("Capture deletion cancelled.")
+                    capture_files.clear()
+                    break
+                if not value:
+                    break
+                candidate = Path(value).expanduser().resolve()
+                if not candidate.is_file() or candidate.suffix.lower() not in {
+                    ".json",
+                    ".sqlite",
+                    ".sqlite3",
+                    ".db",
+                }:
+                    _warn("Choose an existing JSON, SQLite or DB file.")
+                    continue
+                if candidate not in capture_files:
+                    capture_files.append(candidate)
+            if capture_files:
+                for candidate in capture_files:
+                    _info(f"  {candidate}")
+                if not _confirm("Delete these files permanently?", assume_yes=False):
+                    capture_files.clear()
+
     if method == paths.METHOD_UV_TOOL:
-        return _uninstall_uv_tool(receipt or {}, purge=args.purge)
+        result = _uninstall_uv_tool(receipt or {}, purge=args.purge)
+        if result == 0:
+            for candidate in capture_files:
+                try:
+                    candidate.unlink()
+                except OSError as exc:
+                    _warn(f"Could not delete {candidate}: {exc}")
+                    result = 1
+        return result
     if method == paths.METHOD_SETUP:
         return _uninstall_setup(receipt or {}, assume_yes=args.yes, purge=args.purge)
     if method == paths.METHOD_DEB:
@@ -475,10 +520,21 @@ def _uninstall_uv_tool(receipt: dict, *, purge: bool) -> int:
         _error("uv was not found; cannot remove the uv tool automatically.")
         return 1
     commands = [runtime.tool_uninstall_command(uv_path)]
+    receipt_path = paths.receipt_path()
+    if sys.platform == "win32":
+        target = str(receipt_path).replace("'", "''")
+        commands.append(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-Command",
+                f"if (Test-Path -LiteralPath '{target}') {{ Remove-Item -LiteralPath '{target}' -Force -ErrorAction Stop }}",
+            ]
+        )
+    else:
+        commands.append(["rm", "-f", str(receipt_path)])
     if purge:
-        commands.append(_remove_dir_command(paths.config_dir()))
-        if paths.data_dir() != paths.config_dir():
-            commands.append(_remove_dir_command(paths.data_dir()))
+        commands.append(_remove_dir_command(paths.extension_data_dir()))
     helper = runtime.spawn_detached(commands)
     _info("Uninstall is running in the background (it waits for this window to close).")
     _info(f"Helper: {helper}")

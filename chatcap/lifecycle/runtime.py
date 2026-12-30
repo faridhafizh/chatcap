@@ -162,8 +162,9 @@ def _write_windows_helper(commands: list[list[str]], *, wait_pid: int) -> Path:
     for command in commands:
         lines += [
             f"Write-HelperLog ('running: ' + {_ps_quote(' '.join(command))})",
-            f"& {_ps_quote(command[0])} {', '.join(_ps_quote(p) for p in command[1:])} *>> $log",
+            f"& {_ps_quote(command[0])} {' '.join(_ps_quote(p) for p in command[1:])} *>> $log",
             'Write-HelperLog "command exited with $LASTEXITCODE"',
+            "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
         ]
     lines.append("Write-HelperLog 'helper finished'")
 
@@ -188,7 +189,9 @@ def _write_unix_helper(commands: list[list[str]], *, wait_pid: int) -> Path:
         lines.append("{")
         lines.append("  " + " ".join(_sh_quote(part) for part in command))
         lines.append('} >> "$LOG" 2>&1')
-        lines.append('echo "command exited with $?" >> "$LOG"')
+        lines.append("status=$?")
+        lines.append('echo "command exited with $status" >> "$LOG"')
+        lines.append('if [ "$status" -ne 0 ]; then exit "$status"; fi')
     lines.append('echo "helper finished" >> "$LOG"')
 
     helper = Path(tempfile.gettempdir()) / f"chatcap-helper-{os.getpid()}.sh"

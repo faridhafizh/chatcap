@@ -432,7 +432,7 @@ npm run format   # auto-format
 | `chatcap update` | Update to the latest release (also refreshes `yt-dlp` / `yt-chat-downloader`). Flags: `--check` (report only; exit code `2` when an update is available), `--edge` (track `main`), `--version v0.4.0` (pin a ref), `--yt-dlp-only`, `--yes` (silent Setup.exe install). |
 | `chatcap doctor` | Show versions, install method, receipt, PATH shim, uv/ffmpeg, GUI health and the latest release check. Add `--offline` to skip the network check. Include its output in bug reports. |
 | `chatcap extension` | Locate the browser extension and print the Load-unpacked steps; downloads a managed copy for uv installs. Flags: `--path`, `--open`, `--update`. |
-| `chatcap uninstall` | Remove the managed installation (`--yes` skips the prompt; `--purge` also removes downloaded extension/cache/log files). Capture files in your folders are never touched. |
+| `chatcap uninstall` | Remove the managed installation. Script installs prompt about the managed extension and optionally let you select capture files to delete. `--yes` skips prompts and keeps captures. `--purge` removes the managed extension. Uninstall logs are retained. |
 
 `chatcap update` is method-aware: uv-script installs, `Setup.exe` installs and `.deb` installs each update through their own channel.
 
