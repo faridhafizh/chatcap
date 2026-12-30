@@ -310,4 +310,3 @@ class ChatStreamer:
                     # Otherwise loop and retry.
             if not fetched:
                 return
-

@@ -1,0 +1,195 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (without leading v)"
+        required: true
+        default: "0.4.0"
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VER="${{ inputs.version }}"
+          else
+            VER="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "Version: $VER"
+
+      - name: Install dev dependencies
+        run: |
+          uv venv --python 3.12
+          uv pip install -e ".[dev]"
+
+      - name: Version consistency (tag builds)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          python3 - "$VER" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          ver = sys.argv[1]
+          init = Path("chatcap/__init__.py").read_text(encoding="utf-8")
+          assert f'__version__ = "{ver}"' in init, "chatcap/__init__.py version mismatch"
+          for name in ("extension/package.json", "extension/manifest.json"):
+              data = json.loads(Path(name).read_text(encoding="utf-8"))
+              assert data["version"] == ver, f"{name} version mismatch"
+          print("Version OK:", ver)
+          PY
+
+      - name: Lint (ruff)
+        run: .venv/bin/ruff check .
+
+      - name: Format check (black)
+        run: .venv/bin/black --check .
+
+      - name: Tests (pytest)
+        run: .venv/bin/python -m pytest tests -q
+
+  wheel:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build wheel and extension zip
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          uv build --wheel
+          mkdir -p release-assets
+          cp dist/chatcap-*.whl release-assets/
+          (cd extension && zip -qr "../release-assets/chatcap-extension-${VERSION}.zip" . \
+            -x "node_modules/*" -x "tests/*" -x ".git/*")
+          ls -la release-assets
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets/*
+
+  windows-setup:
+    needs: [check, wheel]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Stage relocatable app
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        shell: pwsh
+        run: |
+          $wheel = (Get-ChildItem release-assets/chatcap-*.whl | Select-Object -First 1).FullName
+          python packaging/stage.py --version $env:VERSION --method setup --wheel $wheel --out build/stage
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build Setup.exe
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
+          & $iscc "/DAppVersion=$env:VERSION" "packaging\windows\chatcap.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          Get-ChildItem build\*.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-setup
+          path: build/Chatcap-Setup-*.exe
+
+  linux-deb:
+    needs: [check, wheel]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Build .deb
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          WHEEL="$(ls release-assets/chatcap-*.whl | head -n 1)"
+          PYTHON=python bash packaging/linux/build_deb.sh "$VERSION" "$WHEEL" "$PWD/release-assets"
+          ls -la release-assets
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-deb
+          path: release-assets/*.deb
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, wheel, windows-setup, linux-deb]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect assets and generate checksums
+        run: |
+          mkdir -p release
+          find artifacts -type f \( -name "*.exe" -o -name "*.deb" -o -name "*.whl" -o -name "*.zip" \) -exec cp {} release/ \;
+          cd release
+          sha256sum * > SHA256SUMS.txt
+          ls -la
+
+      - name: Create GitHub release
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --generate-notes \
+            --title "Chatcap ${GITHUB_REF_NAME#v}"

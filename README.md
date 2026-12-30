@@ -7,9 +7,9 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![TUI](https://img.shields.io/badge/UI-Textual-8A2BE2)](https://github.com/Textualize/textual)
-[![Version](https://img.shields.io/badge/version-0.3.0-blue)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-0.4.0-blue)](pyproject.toml)
 
-[Features](#-features) · [Quick start](#-quick-start) · [Usage](#-usage) · [Analytics](#-chat-analytics) · [Browser extension](#-browser-extension) · [Contributing](#-contributing)
+[Install](#-installation) · [Features](#-features) · [Quick start](#-quick-start) · [Usage](#-usage) · [Updating](#-updating--maintenance) · [Analytics](#-chat-analytics) · [Browser extension](#-browser-extension) · [Contributing](#-contributing)
 
 <!-- Add a demo GIF or screenshot here, e.g.:
 <img src="docs/demo.gif" alt="Chatcap terminal UI" width="800">
@@ -46,7 +46,79 @@ It works with live streams, stream replays (VODs), Shorts, and regular comment s
 | 🧠 | **Offline sentiment** | Every message is classified `POSITIVE` / `NEGATIVE` / `NEUTRAL` in real time (Indonesian + English). |
 | 📊 | **Analytics** | Top users, repeated words, peak activity, notable moments and more from saved captures. |
 
+## 📥 Installation
+
+**No cloning, no build tools, no admin rights.** Run one line, restart your terminal, and `chatcap` is on your `PATH`. The installer sets up a managed Python 3.12 with uv and includes the desktop GUI.
+
+### Windows (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/faridhafizh/chatcap/main/install.ps1 | iex
+```
+
+### Linux (bash)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/faridhafizh/chatcap/main/install.sh | bash
+```
+
+Verify with `chatcap --version`.
+
+<details>
+<summary><b>Install options, offline packages and mirrors</b></summary>
+
+<br>
+
+| Option | Windows (`install.ps1`) | Linux (`install.sh` env) |
+|---|---|---|
+| Latest release (default; falls back to `main` before the first release) | — | — |
+| Track the `main` branch | `-Edge` | `CHATCAP_EDGE=1` |
+| Pin a tag or branch | `-Version v0.4.0` | `CHATCAP_VERSION=v0.4.0` |
+| Skip the desktop GUI (smaller install) | `-NoGui` | `CHATCAP_NO_GUI=1` |
+| Python version (default `3.12`) | `-PythonVersion 3.13` | `CHATCAP_PYTHON=3.13` |
+
+Passing options to the PowerShell one-liner needs a downloaded script:
+
+```powershell
+irm https://raw.githubusercontent.com/faridhafizh/chatcap/main/install.ps1 -OutFile install.ps1
+.\install.ps1 -Edge
+```
+
+On Linux the environment variables can be set directly on the one-liner:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/faridhafizh/chatcap/main/install.sh | CHATCAP_EDGE=1 bash
+```
+
+**Offline / native packages** (no Python, uv or network needed at install time) are attached to every [GitHub Release](https://github.com/faridhafizh/chatcap/releases):
+
+- `Chatcap-Setup-<version>.exe` — Windows wizard, per-user (no UAC). It is unsigned, so SmartScreen may show *Unknown publisher* — click **More info → Run anyway**.
+- `chatcap_<version>_amd64.deb` — Debian/Ubuntu: `sudo apt install ./chatcap_0.4.0_amd64.deb`
+
+**Blocked `raw.githubusercontent.com`?** Use the jsDelivr mirror:
+
+```powershell
+irm https://cdn.jsdelivr.net/gh/faridhafizh/chatcap@main/install.ps1 | iex
+```
+
+```bash
+curl -fsSL https://cdn.jsdelivr.net/gh/faridhafizh/chatcap@main/install.sh | bash
+```
+
+</details>
+
 ## 🚀 Quick start
+
+```bash
+chatcap "https://www.youtube.com/watch?v=VIDEO_ID"
+```
+
+> Equivalent ways to run it: `python -m chatcap <URL>` or `python main.py <URL>`.
+
+<details>
+<summary><b>Install from source (developers)</b></summary>
+
+<br>
 
 **Requirements:** Python **3.10+**. Dependencies (`textual`, `rich`, `yt-dlp`, `yt-chat-downloader`, `python-dateutil`) are installed automatically.
 
@@ -61,13 +133,7 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e .
 ```
 
-Then capture your first stream:
-
-```bash
-chatcap "https://www.youtube.com/watch?v=VIDEO_ID"
-```
-
-> Equivalent ways to run it: `python -m chatcap <URL>` or `python main.py <URL>`.
+</details>
 
 ## 🛠️ Usage
 
@@ -147,12 +213,13 @@ The TUI uses a responsive two-pane layout: an info sidebar (video ID/URL, mode b
 
 ### 🪟 Desktop GUI
 
-A dark-themed PySide6/PyQt6 GUI is available for those who prefer a window over the terminal:
+A dark-themed PySide6/PyQt6 GUI is available for those who prefer a window over the terminal. The Windows/Linux installers and native packages already include it:
 
 ```bash
-pip install -e ".[gui]"    # installs PySide6-Essentials (PyQt6 also works)
 chatcap --gui              # or: chatcap-gui  /  python -m chatcap.gui
 ```
+
+<sub>Source installs only: `pip install -e ".[gui]"` adds PySide6-Essentials (PyQt6 also works).</sub>
 
 It offers Start/Stop controls, mode selection, JSON or SQLite output, append/resume, keyword and user filters, a live chat log with search, **watch mode**, one-click export (JSON/CSV/MD/HTML), loading existing captures, and an analytics panel (timeline chart, sentiment distribution, top users/words, most-liked comments, notable moments).
 
@@ -316,6 +383,7 @@ chatcap/
 ```text
 chatcap/
 ├── chatcap/                # Python package
+│   └── lifecycle/          #   update / uninstall / doctor / extension helpers
 ├── extension/              # Chrome / Edge extension (browser-native engine)
 │   ├── src/                #   core engine, CaptureEngine, IndexedDB layer
 │   ├── sidepanel/          #   Panel entry + UI helpers
@@ -325,6 +393,11 @@ chatcap/
 │   └── manifest.json
 ├── tests/                  # Python tests (pytest)
 ├── Example/                # Sample JSON output
+├── packaging/              # Native package staging (Inno Setup .iss, .deb builder)
+├── scripts/                # Developer utilities (bump_version.py)
+├── .github/workflows/      # CI + tag-triggered release builds
+├── install.ps1             # One-line Windows installer (uv-based)
+├── install.sh              # One-line Linux installer (uv-based)
 ├── main.py                 # Compatibility entry point
 ├── pyproject.toml          # Packaging + tooling config
 ├── requirements.txt
@@ -351,15 +424,38 @@ npm run check    # prettier --check + eslint + node --test
 npm run format   # auto-format
 ```
 
+## 🔄 Updating & maintenance
+
+| Command | What it does |
+|---|---|
+| `chatcap --version` / `chatcap version` | Print the installed version. |
+| `chatcap update` | Update to the latest release (also refreshes `yt-dlp` / `yt-chat-downloader`). Flags: `--check` (report only; exit code `2` when an update is available), `--edge` (track `main`), `--version v0.4.0` (pin a ref), `--yt-dlp-only`, `--yes` (silent Setup.exe install). |
+| `chatcap doctor` | Show versions, install method, receipt, PATH shim, uv/ffmpeg, GUI health and the latest release check. Add `--offline` to skip the network check. Include its output in bug reports. |
+| `chatcap extension` | Locate the browser extension and print the Load-unpacked steps; downloads a managed copy for uv installs. Flags: `--path`, `--open`, `--update`. |
+| `chatcap uninstall` | Remove the managed installation (`--yes` skips the prompt; `--purge` also removes downloaded extension/cache/log files). Capture files in your folders are never touched. |
+
+`chatcap update` is method-aware: uv-script installs, `Setup.exe` installs and `.deb` installs each update through their own channel.
+
+- **uv script installs:** the update runs in the background after `chatcap update` exits (Windows locks the running interpreter) and logs to `%LOCALAPPDATA%\chatcap\update.log` (`~/.config/chatcap/update.log` on Linux). Reopen your terminal and run `chatcap --version` after a few seconds.
+- **Setup.exe installs:** downloads the new installer, verifies its SHA-256, and launches it.
+- **.deb installs:** downloads the new package, verifies its SHA-256, and runs `sudo apt install`.
+
+Because YouTube changes often, run `chatcap update --yt-dlp-only` whenever extraction starts failing.
+
 ## 🩺 Troubleshooting
 
 | Problem | Likely cause / fix |
 |---|---|
+| Something looks broken | Run `chatcap doctor` and include its output in your issue. |
+| `chatcap` is not recognized right after install | Restart your terminal so the new `PATH` entry is loaded; on Linux also check `~/.local/bin` (`uv tool update-shell`). |
+| Windows SmartScreen warns about Setup.exe | The installer is unsigned. Click **More info → Run anyway**, or use the uv installer script instead. |
+| `chatcap --gui` fails on Linux with a Qt/xcb error | Install the Qt runtime: `sudo apt install libgl1 libegl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libglib2.0-0 libxcb-cursor0 libx11-xcb1 libxcb1 libxi6 libxrender1 libxrandr2 libxfixes3` (the `.deb` declares these dependencies). |
+| Installer can't reach GitHub | Use the jsDelivr mirror from [Installation](#-installation) or download the offline Setup.exe / .deb from Releases. |
 | `No live-chat continuation found` | The video has no live or replay chat. Try `--comment` instead. |
 | `No comments found — they may be disabled` | The uploader disabled comments, or YouTube blocked the request. |
-| Comment mode stops early | `yt-dlp` hit an error mid-way. Chatcap keeps what it collected; run `pip install -U yt-dlp` and retry. |
-| `Unable to download API page: HTTP Error 403` | YouTube rejected `yt-dlp`'s call to the Innertube `next` API (bot check, login-required video, IP reputation, or missing JS runtime). Chatcap automatically falls back to its native Innertube client, skipping duplicates. If that also fails, run `pip install -U yt-dlp yt-chat-downloader`, retry later or on another network, and avoid repeated captures in quick succession. |
-| Extraction errors after a YouTube change | Update the scraping libraries: `pip install -U yt-dlp yt-chat-downloader`. |
+| Comment mode stops early | `yt-dlp` hit an error mid-way. Chatcap keeps what it collected; run `chatcap update --yt-dlp-only` and retry. |
+| `Unable to download API page: HTTP Error 403` | YouTube rejected `yt-dlp`'s call to the Innertube `next` API (bot check, login-required video, IP reputation, or missing JS runtime). Chatcap automatically falls back to its native Innertube client, skipping duplicates. If that also fails, run `chatcap update --yt-dlp-only`, retry later or on another network, and avoid repeated captures in quick succession. |
+| Extraction errors after a YouTube change | Update the scraping libraries: `chatcap update --yt-dlp-only` (source installs: `pip install -U yt-dlp yt-chat-downloader`). |
 
 ## ⚠️ Disclaimer
 

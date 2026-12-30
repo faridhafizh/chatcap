@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Chatcap GUI
+Comment=Capture YouTube live chat and comments (desktop window)
+Exec=/usr/local/bin/chatcap-gui
+Icon=chatcap
+Terminal=false
+Categories=Network;Utility;
+Keywords=youtube;chat;live;comments;capture;

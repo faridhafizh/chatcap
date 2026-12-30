@@ -107,3 +107,75 @@ Saat memecah modul:
   hasil capture — sudah ada di `.gitignore`.
 - File contoh di `Example/` adalah fixture test; perlakukan sebagai data,
   jangan diedit sembarangan.
+
+## Rilis & installer
+
+Versi bersumber tunggal dari `chatcap/__init__.py` (`__version__`). `pyproject.toml`
+membacanya lewat dynamic version; `extension/package.json`, `extension/manifest.json`,
+dan badge README disinkronkan oleh script bump.
+
+### Checklist rilis
+
+1. Bump versi di semua lokasi:
+
+   ```bash
+   python scripts/bump_version.py X.Y.Z
+   ```
+
+2. Jalankan pemeriksaan lengkap:
+
+   ```bash
+   ruff check . && black --check . && python -m pytest tests -q
+   ```
+
+3. Commit, buat tag, lalu push:
+
+   ```bash
+   git commit -am "Release vX.Y.Z"
+   git tag vX.Y.Z
+   git push origin main --tags
+   ```
+
+4. Workflow `.github/workflows/release.yml` (trigger tag `v*`) akan:
+   - memeriksa versi tag == `__version__` == versi extension, lalu lint + test;
+   - membangun wheel + zip extension;
+   - membangun `Chatcap-Setup-X.Y.Z.exe` (Inno Setup; runtime Python + PySide6 dibundel);
+   - membangun `chatcap_X.Y.Z_amd64.deb`;
+   - membuat GitHub Release berisi semua aset + `SHA256SUMS.txt`.
+
+5. `workflow_dispatch` di `release.yml` dapat dipakai untuk uji build tanpa membuat release.
+
+### Menguji installer secara lokal
+
+- **Script Windows** (dari root repo):
+
+  ```powershell
+  .\install.ps1 -Source (Get-Location).Path -NoGui
+  ```
+
+  `-Source` menerima folder lokal, wheel, atau URL sehingga perubahan bisa diuji
+  sebelum di-push. Setelah terpasang, cek `chatcap --version`, `chatcap doctor`,
+  dan `chatcap update --check`.
+
+- **Script Linux**: `bash -n install.sh` untuk cek sintaks;
+  `CHATCAP_SOURCE="$PWD" bash install.sh` untuk uji pemasangan.
+
+- **Staging native** (butuh `uv` + wheel hasil `uv build --wheel`):
+
+  ```bash
+  python packaging/stage.py --version X.Y.Z --method setup \
+    --wheel dist/chatcap-X.Y.Z-py3-none-any.whl --out build/stage
+  ```
+
+  Di Windows, hasil staging bisa diuji tanpa Inno lewat `build\stage\bin\chatcap.cmd --version`.
+
+- **Paket `.deb`** hanya bisa dibangun di Debian/Ubuntu:
+  `bash packaging/linux/build_deb.sh X.Y.Z <wheel>`.
+
+- **Ikon installer** di-generate dari ikon extension:
+  `uv run --with pillow python packaging/make_icons.py` — commit
+  `packaging/windows/chatcap.ico` dan `packaging/linux/chatcap.png`.
+
+Kode lifecycle ada di `chatcap/lifecycle/` — tambahkan test di
+`tests/test_lifecycle.py` saat mengubah perilaku `update`, `uninstall`, `doctor`,
+atau `extension`.

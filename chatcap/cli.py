@@ -8,11 +8,18 @@ Subcommands:
     chatcap watch <url>            Poll a channel/live URL and auto-capture.
     chatcap db <list|export|query> Inspect/export SQLite captures.
     chatcap export <file>          Export saved JSON to CSV/MD/HTML.
+    chatcap update                 Update Chatcap and the scraper libraries.
+    chatcap uninstall              Remove the managed installation.
+    chatcap doctor                 Show install/version diagnostics.
+    chatcap extension              Locate/load the browser extension.
+    chatcap version                Print the installed version (also --version).
 """
 
 import argparse
 import sys
 from pathlib import Path
+
+from . import __version__
 
 
 def _read_batch_file(path: str) -> list[str]:
@@ -41,6 +48,35 @@ def _deduplicate_urls(urls: list[str]) -> list[str]:
 
 
 def main() -> None:
+    # Keep the install receipt's version in sync after a self-update (never raises).
+    from .lifecycle.paths import reconcile_receipt
+
+    reconcile_receipt()
+
+    # Lifecycle commands and the global version flag stay dependency-light and
+    # are dispatched before the heavier TUI/parser imports.
+    if len(sys.argv) > 1 and sys.argv[1] in ("--version", "-V", "version"):
+        from .lifecycle.commands import version_main
+
+        version_args = sys.argv[2:] if sys.argv[1] == "version" else []
+        raise SystemExit(version_main(version_args))
+    if len(sys.argv) > 1 and sys.argv[1] == "update":
+        from .lifecycle.commands import update_main
+
+        raise SystemExit(update_main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "uninstall":
+        from .lifecycle.commands import uninstall_main
+
+        raise SystemExit(uninstall_main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "doctor":
+        from .lifecycle.commands import doctor_main
+
+        raise SystemExit(doctor_main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "extension":
+        from .lifecycle.commands import extension_main
+
+        raise SystemExit(extension_main(sys.argv[2:]))
+
     # ``chatcap --gui`` / ``chatcap gui`` — Windows desktop GUI (PySide6/PyQt6).
     if "--gui" in sys.argv[1:] or (len(sys.argv) > 1 and sys.argv[1] == "gui"):
         from .gui import main as gui_main
@@ -102,6 +138,12 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(
         description="Chatcap — capture YouTube live chat and comments."
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"chatcap {__version__}",
     )
     parser.add_argument(
         "video_urls",

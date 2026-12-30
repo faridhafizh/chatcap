@@ -4,10 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chatcap"
-version = "0.3.0"
+dynamic = ["version"]
 description = "Capture YouTube live chat and comments"
 readme = "README.md"
 requires-python = ">=3.10"
+license = { text = "MIT" }
 dependencies = [
     "python-dateutil",
     "rich",
@@ -40,6 +41,9 @@ testpaths = ["tests"]
 
 [tool.setuptools.packages.find]
 include = ["chatcap*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "chatcap.__version__" }
 
 # ---------------------------------------------------------------------------
 # Formatting & linting — single source of truth for Python tooling.
